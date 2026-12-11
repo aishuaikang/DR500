@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>DR500 功放与信号源控制上位机</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="app-identity">
+          <span class="app-mark">DR500</span>
+          <h1 class="app-name">功放与信号源控制上位机</h1>
+        </div>
+        <div class="header-status" aria-live="polite">
+          <span class="status-pill" id="connection-status" data-tone="neutral">未连接</span>
+          <span class="status-pill" id="device-status" data-tone="neutral">设备状态未知</span>
+        </div>
+      </header>
+
+      <section class="connection-bar" aria-labelledby="connection-title">
+        <h2 id="connection-title">连接控制</h2>
+        <div class="connection-fields">
+          <label class="input-group input-group--host">
+            <span>设备 IP</span>
+            <input id="host" type="text" value="192.168.2.7" autocomplete="off" spellcheck="false" aria-label="设备 IP 地址" />
+          </label>
+          <label class="input-group input-group--port">
+            <span>端口</span>
+            <input id="port" type="number" min="1" max="65535" value="8082" aria-label="设备端口" />
+          </label>
+          <button type="button" class="button button--primary" id="connect-button">连接设备</button>
+          <button type="button" class="button" id="disconnect-button" disabled>断开</button>
+        </div>
+      </section>
+
+      <main class="workspace">
+        <section class="workspace-column workspace-column--ordinary" aria-label="普通信号与窄带控制">
+          <section class="surface ordinary-surface" aria-labelledby="legacy-title">
+            <div class="surface-heading">
+              <h2 id="legacy-title">普通信号控制</h2>
+            </div>
+            <div class="legacy-grid" id="legacy-grid"></div>
+            <div class="batch-actions" aria-label="普通信号批量操作">
+              <button type="button" class="button button--quiet" id="legacy-select-all">全选</button>
+              <button type="button" class="button button--quiet" id="legacy-select-none">取消全选</button>
+              <span class="action-divider" aria-hidden="true"></span>
+              <button type="button" class="button button--success" id="legacy-batch-open">开启选中</button>
+              <button type="button" class="button button--danger-quiet" id="legacy-batch-close">关闭选中</button>
+              <button type="button" class="button button--primary" id="legacy-batch-frequency">批量设置频段</button>
+            </div>
+          </section>
+
+          <section class="surface narrow-surface" aria-labelledby="narrow-title">
+            <div class="surface-heading">
+              <h2 id="narrow-title">窄带功放控制</h2>
+            </div>
+            <div class="narrow-list" id="narrow-list"></div>
+            <div class="batch-actions" aria-label="窄带功放批量操作">
+              <button type="button" class="button button--success" id="narrow-open-selected">打开选中</button>
+              <button type="button" class="button button--danger-quiet" id="narrow-close-selected">关闭选中</button>
+              <button type="button" class="button button--danger-quiet" id="narrow-all-off">全部关闭</button>
+            </div>
+          </section>
+        </section>
+
+        <section class="workspace-column workspace-column--special" aria-label="特殊信号与设备监控">
+          <section class="surface special-surface" aria-labelledby="special-control-title">
+            <div class="surface-heading">
+              <h2 id="special-control-title">Signal05 / Signal06 输出控制</h2>
+            </div>
+            <div class="special-form">
+              <label class="field field--wide">
+                <span>信号源</span>
+                <select id="special-source">
+                  <option value="0">自动选择（推荐）</option>
+                  <option value="5">Signal05 · 6000～8000 MHz · 功放4</option>
+                  <option value="6">Signal06 · 0～6000 MHz · 全局独占</option>
+                </select>
+              </label>
+              <label class="field field--wide">
+                <span>输出类型</span>
+                <select id="special-mode">
+                  <option value="49">单音</option>
+                  <option value="50">双音</option>
+                  <option value="51">GFSK</option>
+                  <option value="40">常规多频</option>
+                </select>
+              </label>
+              <label class="field" id="center-field">
+                <span>中心频率 <small>MHz</small></span>
+                <input id="center-mhz" type="number" min="1" max="8000" value="4500" />
+              </label>
+              <label class="field" id="offset-field">
+                <span>频偏 <small>kHz</small></span>
+                <input id="offset-khz" type="number" min="0" max="20000" value="1000" />
+              </label>
+              <label class="field field--wide is-hidden" id="frequencies-field">
+                <span>多频频点 <small>MHz，以逗号分隔</small></span>
+                <input id="frequencies-text" type="text" value="4100, 4200" placeholder="例如：4100, 4200" spellcheck="false" />
+              </label>
+              <label class="field field--wide is-hidden" id="bandwidth-field">
+                <span>统一带宽</span>
+                <input id="bandwidth" type="number" min="0" max="255" value="10" />
+              </label>
+              <label class="field field--wide is-hidden" id="bandwidths-field">
+                <span>各频点带宽 <small>与频点一一对应</small></span>
+                <input id="bandwidths-text" type="text" value="10, 10" placeholder="例如：10, 20" spellcheck="false" />
+              </label>
+              <label class="field field--wide">
+                <span>衰减值 <small>dB</small></span>
+                <input id="attenuation-db" type="number" min="10" max="40" step="0.001" value="40.000" />
+              </label>
+            </div>
+
+            <p class="route-hint" id="route-hint" aria-live="polite">预计路由计算中…</p>
+
+            <div class="special-actions">
+              <button type="button" class="button button--success" id="special-start">启动输出</button>
+              <button type="button" class="button button--danger-quiet" id="special-stop">关闭当前输出</button>
+              <button type="button" class="button button--primary" id="special-attenuation">设置衰减</button>
+              <button type="button" class="button" id="special-pa-status-query">查询功放状态</button>
+            </div>
+            <div class="recovery-actions">
+              <button type="button" class="button button--quiet" id="special-stop-5">恢复关闭 Signal05</button>
+              <button type="button" class="button button--quiet" id="special-stop-6">恢复关闭 Signal06</button>
+            </div>
+
+            <div class="readout-stack">
+              <p class="readout" id="special-status" data-tone="neutral" aria-live="polite">当前输出：未启动</p>
+              <p class="readout" id="special-pa-status" data-tone="neutral" aria-live="polite">功放状态：未查询</p>
+            </div>
+          </section>
+
+          <section class="surface heartbeat-surface" aria-labelledby="heartbeat-title">
+            <div class="surface-heading">
+              <h2 id="heartbeat-title">心跳与设备在线监控</h2>
+            </div>
+            <div class="heartbeat-controls">
+              <label class="check-label"><input id="heartbeat-auto" type="checkbox" checked />自动发送心跳</label>
+              <label class="input-group input-group--interval"><span>间隔</span><input id="heartbeat-interval" type="number" min="2" max="30" value="30" /><span>秒</span></label>
+              <button type="button" class="button button--primary" id="heartbeat-send">立即发送心跳</button>
+            </div>
+            <label class="check-label heartbeat-log-label"><input id="heartbeat-log" type="checkbox" />记录心跳详情</label>
+            <p class="subtle-status" id="heartbeat-status" aria-live="polite">未连接</p>
+          </section>
+
+          <section class="surface response-surface" aria-labelledby="response-title">
+            <div class="surface-heading"><h2 id="response-title">最近设备应答</h2></div>
+            <p class="response-text" id="last-response" aria-live="polite">暂无应答</p>
+          </section>
+        </section>
+      </main>
+
+      <details class="log-surface" id="log-details">
+        <summary class="log-summary" id="log-title">排查用通信日志</summary>
+        <div class="log-content">
+          <div class="log-actions">
+            <button type="button" class="button button--quiet" id="log-save">保存日志</button>
+            <button type="button" class="button button--quiet" id="log-clear">清空日志</button>
+          </div>
+          <div class="log-scroll" id="log-scroll"><ol class="log-list" id="log-list"></ol></div>
+        </div>
+      </details>
+
+      <footer class="app-footer"><span id="status-message" aria-live="polite">就绪</span></footer>
+    </div>
+    <dialog class="error-dialog" id="error-dialog" aria-labelledby="error-dialog-title">
+      <h2 id="error-dialog-title">参数或操作错误</h2>
+      <p id="error-dialog-message"></p>
+      <form method="dialog"><button class="button button--primary" type="submit">确定</button></form>
+    </dialog>
+  </body>
+</html>

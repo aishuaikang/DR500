@@ -1,0 +1,34 @@
+version: '3'
+
+vars:
+  TARGET_OS: '{{.GOOS | default OS}}'
+  TARGET_ARCH: '{{.ARCH | default ARCH}}'
+  BINARY: 'bin/DR500{{if eq .TARGET_OS "windows"}}.exe{{end}}'
+
+tasks:
+  build:
+    env:
+      GOOS: '{{.TARGET_OS}}'
+      GOARCH: '{{.TARGET_ARCH}}'
+    cmds:
+      - go build -trimpath -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -ldflags='-s -w {{if eq .TARGET_OS "windows"}}-H windowsgui{{end}}' -o "{{.BINARY}}" .
+
+  run:
+    cmds:
+      - '"./{{.BINARY}}"'
+
+  package:
+    cmds:
+      - task: build
+      - cmd: mkdir -p bin/DR500.app/Contents/MacOS
+        platforms: [darwin]
+        if: '{{eq .TARGET_OS "darwin"}}'
+      - cmd: cp "{{.BINARY}}" bin/DR500.app/Contents/MacOS/DR500
+        platforms: [darwin]
+        if: '{{eq .TARGET_OS "darwin"}}'
+      - cmd: cp build/Info.plist bin/DR500.app/Contents/Info.plist
+        platforms: [darwin]
+        if: '{{eq .TARGET_OS "darwin"}}'
+      - cmd: codesign --force --sign - bin/DR500.app
+        platforms: [darwin]
+        if: '{{eq .TARGET_OS "darwin"}}'

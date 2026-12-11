@@ -1,0 +1,14 @@
+version: '3'
+
+dev_mode:
+  root_path: .
+  log_level: warn
+  debounce: 500
+  ignore:
+    dir: [bin, .git]
+    watched_extension: ["*.go", "*.html", "*.css", "*.js"]
+  executes:
+    - cmd: wails3 build
+      type: blocking
+    - cmd: wails3 task run
+      type: primary
