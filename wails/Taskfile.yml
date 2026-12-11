@@ -11,7 +11,7 @@ tasks:
       GOOS: '{{.TARGET_OS}}'
       GOARCH: '{{.TARGET_ARCH}}'
     cmds:
-      - go build -trimpath -tags 'production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -ldflags='-s -w {{if eq .TARGET_OS "windows"}}-H windowsgui{{end}}' -o "{{.BINARY}}" .
+      - go build -trimpath -tags 'production{{if eq .TARGET_OS "darwin"}},private_mac_apis{{end}}{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}' -ldflags='-s -w {{if eq .TARGET_OS "windows"}}-H windowsgui{{end}}' -o "{{.BINARY}}" .
 
   run:
     cmds:
@@ -20,13 +20,16 @@ tasks:
   package:
     cmds:
       - task: build
-      - cmd: mkdir -p bin/DR500.app/Contents/MacOS
+      - cmd: mkdir -p bin/DR500.app/Contents/MacOS bin/DR500.app/Contents/Resources
         platforms: [darwin]
         if: '{{eq .TARGET_OS "darwin"}}'
       - cmd: cp "{{.BINARY}}" bin/DR500.app/Contents/MacOS/DR500
         platforms: [darwin]
         if: '{{eq .TARGET_OS "darwin"}}'
       - cmd: cp build/Info.plist bin/DR500.app/Contents/Info.plist
+        platforms: [darwin]
+        if: '{{eq .TARGET_OS "darwin"}}'
+      - cmd: cp build/icon.icns bin/DR500.app/Contents/Resources/icon.icns
         platforms: [darwin]
         if: '{{eq .TARGET_OS "darwin"}}'
       - cmd: codesign --force --sign - bin/DR500.app

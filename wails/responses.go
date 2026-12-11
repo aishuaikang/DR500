@@ -178,23 +178,30 @@ func (c *Controller) applyResponseLocked(frame protocol.Frame) int {
 			}
 		}
 	} else if (address == 5 || address == 6) && (function == 0x28 || function == 0x31 || function == 0x32 || function == 0x33) {
+		pending := c.takeSpecialStartLocked(address, function)
 		if frame.Ack == 0 {
 			c.state.Special.Status = fmt.Sprintf("当前输出：Signal%02d 已启动 · %s", address, protocol.FunctionText[frame.Function])
+			if pending.durationSeconds > 0 {
+				c.state.Special.Status += fmt.Sprintf(" · %d秒", pending.durationSeconds)
+			}
 			c.state.Special.Tone = "success"
 			c.state.Special.LastSource = address
 			c.state.Special.ActiveSource = address
-			c.state.Special.ActivePA = c.lastSpecialPA
+			c.state.Special.ActivePA = pending.pa
+			c.startOutputTimerLocked(address, pending.durationSeconds)
 			return address
 		}
 		c.state.Special.Status = "启动失败：" + frame.AckDescription()
 		c.state.Special.Tone = "error"
 	} else if (address == 5 || address == 6) && function == 0x0D {
 		if frame.Ack == 0 {
+			if c.state.Special.ActiveSource == address {
+				c.cancelOutputTimerLocked()
+			}
 			c.state.Special.Status = fmt.Sprintf("当前输出：Signal%02d 已关闭", address)
 			c.state.Special.Tone = "neutral"
 			if c.state.Special.LastSource == address {
 				c.state.Special.LastSource = 0
-				c.lastSpecialPA = 0
 			}
 			if c.state.Special.ActiveSource == address {
 				c.state.Special.ActiveSource = 0

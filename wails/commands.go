@@ -22,6 +22,7 @@ type NarrowInput struct {
 type SpecialRequest struct {
 	Source          int    `json:"source"`
 	Mode            int    `json:"mode"`
+	DurationSeconds int    `json:"durationSeconds"`
 	CenterMHz       int    `json:"centerMHz"`
 	OffsetKHz       int    `json:"offsetKHz"`
 	FrequenciesText string `json:"frequenciesText"`
@@ -268,14 +269,14 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 			}
 		}
 		if err == nil {
-			payload, err = protocol.ExternalMultifrequencyPayload(commands, bandwidths)
+			payload, err = protocol.ExternalMultifrequencyPayloadWithDuration(commands, bandwidths, request.DurationSeconds)
 		}
 		description = fmt.Sprintf("Signal%02d 常规多频 %vMHz", source, frequencies)
 		if source == 5 {
 			description += fmt.Sprintf("（下发频率%vMHz）", commands)
 		}
 	case 0x31, 0x32:
-		payload, err = protocol.ExternalTonePayload(commands[0], request.OffsetKHz)
+		payload, err = protocol.ExternalTonePayloadWithDuration(commands[0], request.OffsetKHz, request.DurationSeconds)
 		modeName := "单音"
 		if request.Mode == 0x32 {
 			modeName = "双音"
@@ -285,7 +286,7 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 			description += fmt.Sprintf("（下发中心=%dMHz）", commands[0])
 		}
 	case 0x33:
-		payload, err = protocol.ExternalGFSKPayload(commands[0])
+		payload, err = protocol.ExternalGFSKPayloadWithDuration(commands[0], request.DurationSeconds)
 		description = fmt.Sprintf("Signal%02d GFSK 中心=%dMHz", source, frequencies[0])
 		if source == 5 {
 			description += fmt.Sprintf("（下发中心=%dMHz）", commands[0])
@@ -293,6 +294,9 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 	}
 	if err != nil {
 		return c.reportError(err)
+	}
+	if request.DurationSeconds > 0 {
+		description += fmt.Sprintf(" 持续=%d秒", request.DurationSeconds)
 	}
 	if err := c.sendCommand(source, request.Mode, payload, description); err != nil {
 		return err
@@ -303,7 +307,9 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 	}
 	c.mu.Lock()
 	c.state.Special.LastSource = source
-	c.lastSpecialPA = pa
+	c.pendingSpecialStarts = append(c.pendingSpecialStarts, pendingSpecialStart{
+		source: source, mode: request.Mode, pa: pa, durationSeconds: request.DurationSeconds,
+	})
 	c.state.Special.Status = fmt.Sprintf("当前输出：等待Signal%02d应答", source)
 	c.state.Special.Tone = "warning"
 	snapshot := c.changedLocked()

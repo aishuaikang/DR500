@@ -113,10 +113,13 @@ func (c *Controller) runConnection(session *connectionSession, address string) {
 		return
 	}
 	session.conn = conn
+	session.connectedAt = time.Now()
 	c.state.Connection.Phase = "connected"
 	c.state.Connection.Status = "connected"
 	c.state.Connection.DeviceStatus = "● 等待心跳应答"
 	c.state.Heartbeat.Status = "心跳已发送，等待应答…"
+	c.state.Special.Status = "当前输出：状态未知"
+	c.state.Special.Tone = "neutral"
 	c.state.StatusMessage = "TCP连接成功"
 	c.lastHeartbeatAck = time.Time{}
 	c.lastHeartbeatSent = time.Time{}
@@ -175,7 +178,12 @@ func (c *Controller) closeSession(session *connectionSession, reason string) {
 	c.state.Connection.Status = "reconnecting"
 	c.resetDisconnectedStateLocked()
 	if wasConnected {
-		c.state.StatusMessage = "连接中断，正在自动重连"
+		if reason == "心跳应答超时" {
+			c.state.Connection.DeviceStatus = "● 心跳应答超时"
+			c.state.StatusMessage = "心跳超时，正在自动重连"
+		} else {
+			c.state.StatusMessage = "连接中断，正在自动重连"
+		}
 	} else {
 		c.state.StatusMessage = "连接失败，正在自动重连"
 	}
@@ -191,12 +199,16 @@ func (c *Controller) closeSession(session *connectionSession, reason string) {
 }
 
 func (c *Controller) resetDisconnectedStateLocked() {
+	c.cancelOutputTimerLocked()
 	c.state.Connection.DeviceStatus = "● 设备离线"
 	c.state.Heartbeat.Status = "未连接"
 	c.lastHeartbeatAck = time.Time{}
 	c.lastHeartbeatSent = time.Time{}
 	c.state.Special.ActiveSource = 0
 	c.state.Special.ActivePA = 0
+	c.state.Special.Status = "当前输出：连接已断开，状态未知"
+	c.state.Special.Tone = "neutral"
+	c.pendingSpecialStarts = nil
 	c.pendingSpecialStatus = 0
 	c.state.Special.PAStatus = "功放状态：连接已断开，当前链路未知"
 	c.state.Special.PATone = "neutral"
@@ -349,22 +361,24 @@ func (c *Controller) heartbeatLoop(session *connectionSession) {
 }
 
 func (c *Controller) refreshHeartbeatAge(session *connectionSession) {
-	c.mu.Lock()
-	if c.active != session || c.lastHeartbeatAck.IsZero() {
-		c.mu.Unlock()
+	c.commandMu.Lock()
+	defer c.commandMu.Unlock()
+	c.mu.RLock()
+	if c.active != session || c.state.Connection.Phase != "connected" || !c.state.Heartbeat.Auto {
+		c.mu.RUnlock()
 		return
 	}
-	age := time.Since(c.lastHeartbeatAck)
+	reference := c.lastHeartbeatAck
+	if reference.IsZero() {
+		reference = session.connectedAt
+	}
+	age := time.Since(reference)
 	limit := max(15, c.state.Heartbeat.IntervalSeconds*2)
+	c.mu.RUnlock()
 	if age <= time.Duration(limit)*time.Second {
-		c.mu.Unlock()
 		return
 	}
-	c.state.Connection.DeviceStatus = "● 心跳应答超时"
-	c.state.Heartbeat.Status = fmt.Sprintf("最后心跳应答：%.1f秒前", age.Seconds())
-	snapshot := c.changedLocked()
-	c.mu.Unlock()
-	c.publish(snapshot)
+	c.closeSession(session, "心跳应答超时")
 }
 
 func (c *Controller) sendHeartbeat(forceLog bool) error {

@@ -39,7 +39,7 @@ function readableResponse(value) {
 function showError(message) {
   setText("error-dialog-message", operatorText(message));
   const dialog = element("error-dialog");
-  if (!dialog.open) dialog.showModal();
+  dialog.open = true;
 }
 
 async function perform(action) {
@@ -51,7 +51,33 @@ async function perform(action) {
 }
 
 function valid(...controls) {
-  return controls.every((control) => control.reportValidity());
+  for (const control of controls) {
+    const text = String(control.value ?? "").trim();
+    const label = control.label || "参数";
+    if (control.required && !text) {
+      showError(`请填写${label}`);
+      return false;
+    }
+    if (control.tagName !== "WA-NUMBER-INPUT" || !text) continue;
+    const value = Number(text);
+    const min = control.getAttribute("min");
+    const max = control.getAttribute("max");
+    const step = control.getAttribute("step");
+    const base = min === null ? 0 : Number(min);
+    const steps = step === null || step === "any" ? 1 : Number(step);
+    if (!Number.isFinite(value) ||
+        (min !== null && value < Number(min)) ||
+        (max !== null && value > Number(max)) ||
+        (step !== "any" && Math.abs((value - base) / steps - Math.round((value - base) / steps)) > 1e-7)) {
+      showError(`请检查${label}的输入值`);
+      return false;
+    }
+  }
+  return true;
+}
+
+function actionButton(event, selector) {
+  return event.composedPath().find((node) => node instanceof Element && node.matches(selector));
 }
 
 function legacyCardMarkup(card) {
@@ -63,18 +89,18 @@ function legacyCardMarkup(card) {
           <h3 class="legacy-card__title">Signal${number}</h3>
           <span class="legacy-card__sub">功放${card.address} · <span id="legacy-band-${card.address}">${card.band}</span></span>
         </div>
-        <label class="check-label"><input class="legacy-select" type="checkbox" aria-label="批量选择 Signal${number}" />批量选择</label>
+        <wa-checkbox class="legacy-select check-label">批量选择<span class="sr-only"> Signal${number}</span></wa-checkbox>
       </div>
       <div class="legacy-card__fields">
-        <label class="field"><span>起始频率 <small>MHz</small></span><input class="legacy-start" type="number" min="${card.lowMHz}" max="${card.highMHz}" value="${card.startMHz}" /></label>
-        <label class="field"><span>截止频率 <small>MHz</small></span><input class="legacy-stop" type="number" min="${card.lowMHz}" max="${card.highMHz}" value="${card.stopMHz}" /></label>
+        <wa-number-input class="legacy-start" label="起始频率 · MHz" size="s" min="${card.lowMHz}" max="${card.highMHz}" step="1" value="${card.startMHz}" required></wa-number-input>
+        <wa-number-input class="legacy-stop" label="截止频率 · MHz" size="s" min="${card.lowMHz}" max="${card.highMHz}" step="1" value="${card.stopMHz}" required></wa-number-input>
       </div>
       <div class="legacy-card__actions">
-        <button type="button" class="button button--success" data-legacy-action="open">开启链路</button>
-        <button type="button" class="button button--danger-quiet" data-legacy-action="close">关闭链路</button>
-        <button type="button" class="button button--primary button--wide" data-legacy-action="set">设置频段</button>
-        <button type="button" class="button" data-legacy-action="frequency-query">查询频段</button>
-        <button type="button" class="button" data-legacy-action="status-query">查询状态</button>
+        <wa-button type="button" class="button button--success" variant="brand" appearance="filled" data-legacy-action="open">开启链路</wa-button>
+        <wa-button type="button" class="button button--danger-quiet" variant="danger" appearance="outlined" data-legacy-action="close">关闭链路</wa-button>
+        <wa-button type="button" class="button button--primary button--wide" variant="brand" appearance="filled" data-legacy-action="set">设置频段</wa-button>
+        <wa-button type="button" class="button" appearance="outlined" data-legacy-action="frequency-query">查询频段</wa-button>
+        <wa-button type="button" class="button" appearance="outlined" data-legacy-action="status-query">查询状态</wa-button>
       </div>
       <p class="legacy-card__status" id="legacy-status-${card.address}" data-tone="neutral" aria-live="polite">待机</p>
     </article>`;
@@ -83,10 +109,10 @@ function legacyCardMarkup(card) {
 function narrowRowMarkup(address) {
   return `
     <div class="narrow-row" data-address="${address}">
-      <label class="check-label"><input class="narrow-select" type="checkbox" aria-label="选择窄带功放${address}" />窄带功放${address}</label>
+      <wa-checkbox class="narrow-select check-label">窄带功放${address}</wa-checkbox>
       <span class="narrow-row__status" id="narrow-status-${address}" data-tone="neutral" aria-live="polite">关闭/未知</span>
-      <button type="button" class="button button--success" data-narrow-action="open">打开</button>
-      <button type="button" class="button button--danger-quiet" data-narrow-action="close">关闭</button>
+      <wa-button type="button" class="button button--success" variant="brand" appearance="filled" data-narrow-action="open">打开</wa-button>
+      <wa-button type="button" class="button button--danger-quiet" variant="danger" appearance="outlined" data-narrow-action="close">关闭</wa-button>
     </div>`;
 }
 
@@ -214,17 +240,18 @@ function renderState(state) {
 
   const connection = state.connection ?? {};
   const phase = connection.phase ?? "disconnected";
-  const phaseLabel = { disconnected: "未连接", connecting: "连接中…", connected: "已连接" };
+  const phaseLabel = { disconnected: "未连接", connecting: "连接中…", reconnecting: "正在重连…", connected: "已连接" };
   setText("connection-status", phaseLabel[phase] ?? connection.status ?? phase);
-  setTone("connection-status", phase === "connected" ? "success" : phase === "connecting" ? "warning" : "neutral");
+  setTone("connection-status", phase === "connected" ? "success" : phase === "connecting" || phase === "reconnecting" ? "warning" : "neutral");
   setText("device-status", String(connection.deviceStatus ?? "设备状态未知").replace(/^●\s*/, ""));
   setTone("device-status", /正常/.test(connection.deviceStatus) ? "success" : /等待/.test(connection.deviceStatus) ? "warning" : /超时|离线|错误/.test(connection.deviceStatus) ? "error" : "neutral");
   element("connect-button").disabled = phase !== "disconnected";
-  element("disconnect-button").disabled = phase !== "connected";
+  element("disconnect-button").disabled = phase === "disconnected";
+  element("disconnect-button").textContent = phase === "reconnecting" ? "停止重连" : phase === "connecting" ? "取消连接" : "断开";
   element("host").disabled = phase !== "disconnected";
   element("port").disabled = phase !== "disconnected";
   if (!previous || previous.connection?.host !== connection.host) element("host").value = connection.host ?? "192.168.2.7";
-  if (!previous || previous.connection?.port !== connection.port) element("port").value = connection.port ?? 8082;
+  if (!previous || previous.connection?.port !== connection.port) element("port").value = String(connection.port ?? 8082);
 
   for (const card of state.legacy ?? []) {
     const container = cardFor(card.address);
@@ -237,8 +264,8 @@ function renderState(state) {
     stop.min = card.lowMHz;
     stop.max = card.highMHz;
     const queryUpdated = previousCard?.frequencyQueryRevision !== card.frequencyQueryRevision;
-    if (queryUpdated || !previousCard || previousCard.startMHz !== card.startMHz) start.value = card.startMHz;
-    if (queryUpdated || !previousCard || previousCard.stopMHz !== card.stopMHz) stop.value = card.stopMHz;
+    if (queryUpdated || !previousCard || previousCard.startMHz !== card.startMHz) start.value = String(card.startMHz);
+    if (queryUpdated || !previousCard || previousCard.stopMHz !== card.stopMHz) stop.value = String(card.stopMHz);
     setText(`legacy-band-${card.address}`, card.band);
     setText(`legacy-status-${card.address}`, operatorText(card.status ?? "待机"));
     setTone(`legacy-status-${card.address}`, card.tone);
@@ -257,7 +284,7 @@ function renderState(state) {
   const heartbeat = state.heartbeat ?? {};
   setText("heartbeat-status", heartbeat.status ?? "未连接");
   if (!previous || previous.heartbeat?.auto !== heartbeat.auto) element("heartbeat-auto").checked = Boolean(heartbeat.auto);
-  if (!previous || previous.heartbeat?.intervalSeconds !== heartbeat.intervalSeconds) element("heartbeat-interval").value = heartbeat.intervalSeconds ?? 30;
+  if (!previous || previous.heartbeat?.intervalSeconds !== heartbeat.intervalSeconds) element("heartbeat-interval").value = String(heartbeat.intervalSeconds ?? 30);
   if (!previous || previous.heartbeat?.logFrames !== heartbeat.logFrames) element("heartbeat-log").checked = Boolean(heartbeat.logFrames);
 
   const response = readableResponse(state.lastResponse);
@@ -269,7 +296,7 @@ function renderState(state) {
 
 function bindLegacyActions() {
   element("legacy-grid").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-legacy-action]");
+    const button = actionButton(event, "wa-button[data-legacy-action]");
     if (!button) return;
     const address = Number(button.closest(".legacy-card").dataset.address);
     const action = button.dataset.legacyAction;
@@ -305,7 +332,7 @@ function bindLegacyActions() {
 
 function bindNarrowActions() {
   element("narrow-list").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-narrow-action]");
+    const button = actionButton(event, "wa-button[data-narrow-action]");
     if (!button) return;
     const address = Number(button.closest(".narrow-row").dataset.address);
     perform(() => api.narrowband([{ address, enabled: button.dataset.narrowAction === "open" }]));
@@ -361,15 +388,21 @@ function bindHeartbeatActions() {
 }
 
 function bindActions() {
+  element("window-minimize").addEventListener("click", () => perform(() => api.minimizeWindow("details")));
+  element("window-maximize").addEventListener("click", () => perform(() => api.toggleMaximizeWindow("details")));
+  element("window-close").addEventListener("click", () => perform(() => api.closeWindow("details")));
+  element("open-operation").addEventListener("click", () => perform(() => api.openOperation()));
   element("connect-button").addEventListener("click", () => {
-    const host = element("host").value.trim();
+    const hostControl = element("host");
+    const host = hostControl.value.trim();
     const port = element("port");
-    if (!valid(port)) return;
+    if (!valid(hostControl, port)) return;
     perform(() => api.connect(host, Number(port.value)));
   });
   element("disconnect-button").addEventListener("click", () => perform(() => api.disconnect()));
   element("log-clear").addEventListener("click", () => perform(() => api.clearLog()));
   element("log-save").addEventListener("click", () => perform(() => api.saveLog()));
+  element("error-dialog-close").addEventListener("click", () => { element("error-dialog").open = false; });
   bindLegacyActions();
   bindNarrowActions();
   bindSpecialActions();
@@ -377,6 +410,8 @@ function bindActions() {
 }
 
 async function start() {
+  await Promise.all(["wa-input", "wa-number-input", "wa-select", "wa-option", "wa-checkbox", "wa-button", "wa-details", "wa-dialog"]
+    .map((tag) => customElements.whenDefined(tag)));
   element("legacy-grid").innerHTML = LEGACY_CARDS.map(legacyCardMarkup).join("");
   element("narrow-list").innerHTML = [1, 2].map(narrowRowMarkup).join("");
   bindActions();

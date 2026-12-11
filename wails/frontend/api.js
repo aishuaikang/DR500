@@ -5,6 +5,11 @@ const call = (method, ...args) => Call.ByName(receiver + method, ...args);
 
 export const getState = () => call("GetState");
 export const onState = (callback) => Events.On("dr500:state", (event) => callback(event.data));
+export const openAdvanced = () => Call.ByName("main.WindowService.OpenAdvanced");
+export const openOperation = () => Call.ByName("main.WindowService.OpenOperation");
+export const minimizeWindow = (name) => Call.ByName("main.WindowService.MinimizeWindow", name);
+export const toggleMaximizeWindow = (name) => Call.ByName("main.WindowService.ToggleMaximizeWindow", name);
+export const closeWindow = (name) => Call.ByName("main.WindowService.CloseWindow", name);
 export const connect = (host, port) => call("Connect", host, port);
 export const disconnect = () => call("Disconnect");
 export const legacyEnable = (address, enabled) => call("LegacyEnable", address, enabled);

@@ -166,12 +166,12 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 		t.Fatalf("Signal06 多频报文错误: %s", command.Hex())
 	}
 
-	request := SpecialRequest{Source: 0, Mode: 0x31, CenterMHz: 6500, OffsetKHz: 1000}
+	request := SpecialRequest{Source: 0, Mode: 0x31, DurationSeconds: 60, CenterMHz: 6500, OffsetKHz: 1000}
 	if err := controller.StartSpecial(request); err != nil {
 		t.Fatal(err)
 	}
 	command = readDeviceFrame(t, device)
-	if command.Address != 5 || command.Function != 0x31 || protocol.Hex(command.Params) != "00 05 DC 03 E8" {
+	if command.Address != 5 || command.Function != 0x31 || protocol.Hex(command.Params) != "3C 05 DC 03 E8" {
 		t.Fatalf("Signal05 单音报文错误: %s", command.Hex())
 	}
 	writeDeviceFrame(t, device, 5, 0x31, nil)
@@ -302,7 +302,10 @@ func TestAutoReconnectAfterDialFailureAndConnectionDrop(t *testing.T) {
 	if err := firstDevice.Close(); err != nil {
 		t.Fatal(err)
 	}
-	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "reconnecting" })
+	disconnected := waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "reconnecting" })
+	if disconnected.Special.Status != "当前输出：连接已断开，状态未知" || disconnected.Special.ActiveSource != 0 {
+		t.Fatalf("断线后输出状态不应保留旧值: %+v", disconnected.Special)
+	}
 
 	secondDevice, err := listener.Accept()
 	if err != nil {
@@ -312,7 +315,10 @@ func TestAutoReconnectAfterDialFailureAndConnectionDrop(t *testing.T) {
 	if frame := readDeviceFrame(t, secondDevice); frame.Function != 0x0A || frame.Ack != 0xFF {
 		t.Fatalf("再次连接未发送心跳: %s", frame.Hex())
 	}
-	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+	reconnected := waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+	if reconnected.Special.Status != "当前输出：状态未知" {
+		t.Fatalf("重连后输出状态应为未知: %+v", reconnected.Special)
+	}
 
 	raw, err := protocol.BuildFrame(1, 0x21, []byte{0, 1, 0}, 0)
 	if err != nil {
@@ -363,4 +369,148 @@ func TestManualDisconnectCancelsReconnect(t *testing.T) {
 	} else if netError, ok := err.(net.Error); !ok || !netError.Timeout() {
 		t.Fatalf("等待重连取消时发生意外错误: %v", err)
 	}
+}
+
+func TestMissingInitialHeartbeatReconnects(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	controller := NewController()
+	defer controller.Disconnect()
+	if err := controller.Connect("127.0.0.1", listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	device, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+	controller.mu.Lock()
+	session := controller.active
+	session.connectedAt = time.Now().Add(-time.Minute)
+	controller.mu.Unlock()
+	controller.refreshHeartbeatAge(session)
+	state := controller.GetState()
+	if state.Connection.Phase != "reconnecting" || state.Connection.DeviceStatus != "● 心跳应答超时" {
+		t.Fatalf("首次心跳无应答后应重连: %+v", state.Connection)
+	}
+}
+
+func TestDisabledAutoHeartbeatDoesNotReconnectOnOldAck(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	controller := NewController()
+	defer controller.Disconnect()
+	if err := controller.SetHeartbeat(HeartbeatSettings{Auto: false, IntervalSeconds: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Connect("127.0.0.1", listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	device, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+	controller.mu.Lock()
+	session := controller.active
+	controller.lastHeartbeatAck = time.Now().Add(-time.Minute)
+	controller.mu.Unlock()
+	controller.refreshHeartbeatAge(session)
+	if phase := controller.GetState().Connection.Phase; phase != "connected" {
+		t.Fatalf("关闭自动心跳后不应因旧应答重连: %s", phase)
+	}
+}
+
+func TestTimedOutputStatusExpires(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	controller := NewController()
+	defer controller.Disconnect()
+	if err := controller.Connect("127.0.0.1", listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	device, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+	if err := controller.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, DurationSeconds: 1, CenterMHz: 4500}); err != nil {
+		t.Fatal(err)
+	}
+	command := readDeviceFrame(t, device)
+	if command.Address != 6 || command.Function != 0x33 || protocol.Hex(command.Params) != "01 11 94" {
+		t.Fatalf("定时输出报文错误: %s", command.Hex())
+	}
+	writeDeviceFrame(t, device, 6, 0x33, nil)
+	query := readDeviceFrame(t, device)
+	if query.Address != 6 || query.Function != 0x13 {
+		t.Fatalf("启动后应自动查询功放: %s", query.Hex())
+	}
+	state := waitForState(t, controller, func(state Snapshot) bool {
+		return strings.Contains(state.Special.Status, "设定的1秒已到")
+	})
+	if state.Special.ActiveSource != 0 || state.Special.ActivePA != 0 || state.Special.LastSource != 6 {
+		t.Fatalf("输出到时后链路状态错误: %+v", state.Special)
+	}
+	if err := controller.QuerySpecialPAStatus(5); err != nil {
+		t.Fatal(err)
+	}
+	query = readDeviceFrame(t, device)
+	if query.Address != 5 || query.Function != 0x13 {
+		t.Fatalf("到时后应查询用户选择的信号源: %s", query.Hex())
+	}
+}
+
+func TestRapidSpecialStartsKeepTheirOwnDurationAndPA(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	controller := NewController()
+	defer controller.Disconnect()
+	if err := controller.Connect("127.0.0.1", listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	device, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+	for _, request := range []SpecialRequest{
+		{Source: 6, Mode: 0x33, DurationSeconds: 60, CenterMHz: 1500},
+		{Source: 6, Mode: 0x33, DurationSeconds: 10, CenterMHz: 4500},
+	} {
+		if err := controller.StartSpecial(request); err != nil {
+			t.Fatal(err)
+		}
+		readDeviceFrame(t, device)
+	}
+	writeDeviceFrame(t, device, 6, 0x33, nil)
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool {
+		return state.Special.ActivePA == 2 && strings.Contains(state.Special.Status, "60秒")
+	})
+	writeDeviceFrame(t, device, 6, 0x33, nil)
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool {
+		return state.Special.ActivePA == 4 && strings.Contains(state.Special.Status, "10秒")
+	})
 }

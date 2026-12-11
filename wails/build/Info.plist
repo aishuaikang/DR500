@@ -5,6 +5,7 @@
     <key>CFBundleName</key><string>DR500</string>
     <key>CFBundleDisplayName</key><string>DR500 功放与信号源控制上位机</string>
     <key>CFBundleExecutable</key><string>DR500</string>
+    <key>CFBundleIconFile</key><string>icon.icns</string>
     <key>CFBundleIdentifier</key><string>local.dr500.controller</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN" class="wa-theme-default wa-palette-default wa-light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>DR500 信号输出</title>
+    <link rel="stylesheet" href="/vendor/webawesome/styles/themes/default.css" />
+    <link rel="stylesheet" href="./operation.css" />
+    <script type="module" src="/vendor/webawesome/webawesome.loader.js"></script>
+    <script type="module" src="/vendor/webawesome/translations/zh-cn.js"></script>
+    <script type="module" src="./operation.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="identity">
+          <span class="brand"><img class="brand-icon" src="./assets/dr500-mark.png" alt="" width="37" height="40" /><strong>DR500</strong></span>
+          <div class="output-status" id="output-status" data-tone="neutral" role="status">当前输出：未启动</div>
+        </div>
+        <div class="header-actions">
+          <wa-button class="button button--quiet" id="open-advanced" type="button" variant="brand" appearance="plain">详细控制</wa-button>
+          <div class="window-controls" role="group" aria-label="窗口控制">
+            <wa-button class="window-control" id="window-minimize" type="button" appearance="plain" title="最小化窗口"><span class="sr-only">最小化窗口</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11" /></svg></wa-button>
+            <wa-button class="window-control" id="window-maximize" type="button" appearance="plain" title="最大化或还原窗口"><span class="sr-only">最大化或还原窗口</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1.5" /></svg></wa-button>
+            <wa-button class="window-control window-control--close" id="window-close" type="button" appearance="plain" title="关闭窗口"><span class="sr-only">关闭窗口</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9" /></svg></wa-button>
+          </div>
+        </div>
+      </header>
+
+      <main class="app-main">
+        <section class="panel connection-panel" aria-label="连接设备">
+          <form class="connection-form" id="connection-form" novalidate>
+            <wa-input class="field field--host" id="host" type="text" label="设备 IP" value="192.168.2.7" required autocomplete="off" spellcheck="false"></wa-input>
+            <wa-number-input class="field field--port" id="port" label="端口" min="1" max="65535" step="1" value="8082" without-steppers required></wa-number-input>
+            <div class="connection-actions">
+              <wa-button class="button button--primary" id="connect-button" type="submit" variant="brand">连接设备</wa-button>
+              <wa-button class="button" id="disconnect-button" type="button" disabled>断开设备</wa-button>
+            </div>
+          </form>
+          <div class="connection-feedback" aria-live="polite">
+            <span class="status-pill" id="connection-status" data-tone="neutral">未连接</span>
+            <span id="device-status">设备状态未知</span>
+            <span class="reconnect-note">断线自动重连</span>
+          </div>
+          <p class="inline-error" id="connection-error" role="alert" hidden></p>
+        </section>
+
+        <section class="panel output-panel" aria-label="输出设置">
+          <form id="output-form" novalidate>
+            <div class="form-row form-row--duration">
+              <wa-number-input class="field field--duration" id="duration-seconds" min="1" max="255" step="1" value="60" required><span slot="label">持续时间 <small>秒</small></span></wa-number-input>
+            </div>
+
+            <wa-radio-group class="choice-group wave-group" id="waveform-group" label="波形类型" name="waveform" value="49" orientation="horizontal" required>
+              <wa-radio appearance="button" value="49">单音</wa-radio>
+              <wa-radio appearance="button" value="50">双音</wa-radio>
+              <wa-radio appearance="button" value="51">GFSK</wa-radio>
+              <wa-radio appearance="button" value="40">常规多频</wa-radio>
+            </wa-radio-group>
+
+            <div class="band-section">
+              <wa-radio-group class="choice-group band-group" id="band-group" label="频点范围" name="frequency-band" value="band-4" orientation="horizontal" required>
+                <wa-radio appearance="button" value="band-1">1–999 <small>MHz</small></wa-radio>
+                <wa-radio appearance="button" value="band-2">1000–1999 <small>MHz</small></wa-radio>
+                <wa-radio appearance="button" value="band-3">2000–3999 <small>MHz</small></wa-radio>
+                <wa-radio appearance="button" value="band-4">4000–5999 <small>MHz</small></wa-radio>
+                <wa-radio appearance="button" value="band-5">6000–8000 <small>MHz</small></wa-radio>
+              </wa-radio-group>
+              <p class="range-note" id="range-note" hidden>多频输出的所有频点需位于同一范围内</p>
+            </div>
+
+            <div class="setting-group" aria-labelledby="frequency-title">
+              <h3 id="frequency-title">频点设置</h3>
+              <div class="frequency-fields" id="single-fields">
+                <wa-number-input class="field" id="center-frequency" step="1" required><span slot="label">中心频点 <small>MHz</small></span></wa-number-input>
+                <div id="offset-field"><wa-number-input class="field" id="offset-khz" min="0" max="20000" step="1" value="1000" required><span slot="label">频偏 <small>kHz</small></span></wa-number-input></div>
+              </div>
+              <div id="multi-fields" hidden>
+                <div class="frequency-list" id="frequency-list"></div>
+                <div class="multi-controls">
+                  <wa-button class="button button--quiet" id="add-frequency" type="button" variant="brand" appearance="plain">添加频点</wa-button>
+                  <div class="field--bandwidth" id="common-bandwidth-field"><wa-number-input class="field" id="common-bandwidth" label="统一带宽" min="0" max="255" step="1" value="10" required></wa-number-input></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="output-actions">
+              <wa-button class="button button--primary" id="start-output" type="submit" variant="brand" disabled>启动输出</wa-button>
+              <wa-button class="button button--danger" id="stop-output" type="button" variant="danger" appearance="outlined" disabled>关闭当前输出</wa-button>
+              <span class="action-hint" id="action-hint">连接设备后可启动输出</span>
+            </div>
+            <p class="inline-error" id="output-error" role="alert" hidden></p>
+          </form>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>
