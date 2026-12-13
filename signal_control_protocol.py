@@ -31,11 +31,11 @@ ACK_TEXT = {
 
 FUNCTION_TEXT = {
     0x0A: "心跳",
+    0x0B: "设备版本查询",
     0x0D: "关闭输出",
     0x13: "状态查询",
     0x21: "普通信号链路控制",
     0x24: "旧信号源衰减",
-    0x28: "频率设置/常规多频",
     0x2C: "窄带功放控制",
     0x31: "单音",
     0x32: "双音",
@@ -43,12 +43,39 @@ FUNCTION_TEXT = {
     0x90: "衰减设置",
 }
 
+MIN_NOISE_BANDWIDTH_MHZ = 50
+MAX_COMB_POINTS = 5
+
 LEGACY_BANDS = {
-    1: (1, 999, "0–1 GHz"),
+    1: (300, 999, "300–999 MHz"),
     2: (1000, 1999, "1–2 GHz"),
     3: (2000, 3999, "2–4 GHz"),
-    4: (4000, 6000, "4–6 GHz"),
+    4: (4000, 8000, "4–8 GHz"),
 }
+
+# 通道结果与帧头 ACK 编码不同，且各功能码分别定义通道结果。
+LEGACY_CHANNEL_ERRORS = {
+    0x21: {0x04: "功放开启失败", 0x05: "数字源开启失败", 0x06: "电流异常"},
+    0x28: {0x07: "命令超时"},
+}
+
+
+def legacy_status_text(function: int, status: int) -> str:
+    if status == 0:
+        return "成功"
+    reason = LEGACY_CHANNEL_ERRORS.get(function, {}).get(status)
+    if reason:
+        return f"{reason}（通道码 {status:02X}）"
+    return f"状态未确认（通道码 {status:02X} 未定义）"
+
+
+def function_name(address: int, function: int, *, query: bool = False) -> str:
+    if function == 0x28:
+        if address in (5, 6):
+            return "梳状谱"
+        if address in LEGACY_BANDS or address == 0xFF:
+            return "噪声调频频段查询" if query else "噪声调频频段设置"
+    return FUNCTION_TEXT.get(function, f"功能 0x{function:02X}")
 
 
 class ProtocolError(ValueError):
@@ -69,10 +96,55 @@ class Frame:
 
     @property
     def function_text(self) -> str:
-        return FUNCTION_TEXT.get(self.function, f"功能 0x{self.function:02X}")
+        return function_name(self.address, self.function)
 
     def hex(self) -> str:
         return " ".join(f"{value:02X}" for value in self.raw)
+
+    def is_heartbeat_reply(self) -> bool:
+        # 串口服务器可能回显请求，只有空载荷的成功应答才表示设备在线。
+        return self.address == 0 and self.function == 0x0A and self.ack == 0 and not self.params
+
+    def device_version(self) -> str:
+        if self.address != 0 or self.function != 0x0B:
+            raise ProtocolError("不是设备版本应答")
+        if self.ack != 0:
+            raise ProtocolError(self.ack_text)
+        if len(self.params) != 2:
+            raise ProtocolError("设备版本应答必须为2字节")
+        return f"{self.params[0]}.{self.params[1]}"
+
+    def frequency_range(self) -> tuple[int, int]:
+        """Decode a pending query. The reply table omits the optional address."""
+        p = self.params
+        if (self.address not in LEGACY_BANDS or self.function != 0x28 or self.ack
+                or len(p) not in (5, 6) or p[0] != 0):
+            raise ProtocolError("无效的频段查询应答")
+        if len(p) == 6 and p[1] != self.address:
+            raise ProtocolError("频段应答地址不一致")
+        start_mhz = int.from_bytes(p[-4:-2], "big")
+        stop_mhz = int.from_bytes(p[-2:], "big")
+        low, high, _ = LEGACY_BANDS[self.address]
+        if not low <= start_mhz <= stop_mhz <= high:
+            raise ProtocolError(f"频段应答超出范围：{start_mhz}～{stop_mhz}MHz")
+        return start_mhz, stop_mhz
+
+    def legacy_results(self) -> dict[int, int]:
+        p = self.params
+        if (self.address not in LEGACY_BANDS and self.address != 0xFF
+                or self.function not in (0x21, 0x28) or self.ack == 0xFF):
+            raise ProtocolError("无效的通道应答")
+        if not p and (self.ack or self.function == 0x21):
+            return {}
+        if len(p) < 3 or len(p) % 2 == 0 or p[0] != 0:
+            raise ProtocolError("通道应答格式错误")
+        results = {}
+        for address, status in zip(p[1::2], p[2::2]):
+            if (address not in LEGACY_BANDS or address in results
+                    or self.address not in (0xFF, address)):
+                raise ProtocolError("通道应答地址重复或不匹配")
+            results[address] = self.ack or status
+        return results
 
 
 @dataclass(frozen=True)
@@ -241,6 +313,11 @@ def legacy_frequency_payload(entries: Sequence[tuple[int, int, int]]) -> bytes:
             raise ProtocolError(
                 f"Signal{address:02d}频率必须在{low}～{high}MHz内，且起始频率不能大于截止频率"
             )
+        width_mhz = stop_mhz - start_mhz
+        if width_mhz < MIN_NOISE_BANDWIDTH_MHZ:
+            raise ProtocolError(
+                f"Signal{address:02d} 噪声调频带宽至少 {MIN_NOISE_BANDWIDTH_MHZ} MHz，当前为 {width_mhz} MHz"
+            )
         seen.add(address)
         data.append(address)
         data.extend(_u16(start_mhz, "起始频率"))
@@ -271,7 +348,7 @@ def narrowband_payload(entries: Sequence[tuple[int, bool]]) -> bytes:
 
 def signal6_pa_for_frequency(frequency_mhz: int) -> int:
     frequency_mhz = int(frequency_mhz)
-    if 0 < frequency_mhz < 1000:
+    if 300 <= frequency_mhz < 1000:
         return 1
     if 1000 <= frequency_mhz < 2000:
         return 2
@@ -279,7 +356,7 @@ def signal6_pa_for_frequency(frequency_mhz: int) -> int:
         return 3
     if 4000 <= frequency_mhz < 6000:
         return 4
-    raise ProtocolError("Signal06频率必须满足0 < f < 6000MHz")
+    raise ProtocolError("Signal06频率必须满足300～5999MHz")
 
 
 def validate_external_frequencies(source: int, frequencies_mhz: Sequence[int]) -> None:
@@ -326,30 +403,52 @@ def choose_external_source(frequencies_mhz: Sequence[int], preferred: int = 0) -
         raise ProtocolError("信号源选择无效")
     if all(6000 <= value <= 8000 for value in frequencies):
         return 5
-    if all(0 < value < 6000 for value in frequencies):
+    if all(300 <= value < 6000 for value in frequencies):
         validate_external_frequencies(6, frequencies)
         return 6
     raise ProtocolError("自动选择时频点不能跨越Signal05/Signal06的6000MHz边界")
+
+
+def _validate_comb_bandwidths(bandwidths: Sequence[int]) -> None:
+    # 每档为 2.5 MHz，20 MHz 和 40 MHz 的协议值分别为 8 和 16。
+    values = set(bandwidths)
+    if len(values) > 1 and values.intersection((8, 16)):
+        raise ProtocolError("梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致")
+
+
+def _validate_comb_ranges(frequencies_mhz: Sequence[int], bandwidths: Sequence[int]) -> None:
+    # 按 0.5 MHz 为单位计算中心频点 ± 带宽，协议每档为 2.5 MHz。
+    ranges = [
+        (2 * center - 5 * width, 2 * center + 5 * width)
+        for center, width in zip(frequencies_mhz, bandwidths)
+    ]
+    for i, (low, high) in enumerate(ranges):
+        for j in range(i + 1, len(ranges)):
+            other_low, other_high = ranges[j]
+            if max(low, other_low) < min(high, other_high):
+                raise ProtocolError(f"梳状谱第 {i + 1}、{j + 1} 行频点范围重叠")
 
 
 def external_multifrequency_payload(
     frequencies_mhz: Sequence[int], bandwidth: int | Sequence[int]
 ) -> bytes:
     frequencies = [int(value) for value in frequencies_mhz]
-    if not frequencies or len(frequencies) > 81:
-        raise ProtocolError("常规多频的频点数量必须为1～81")
+    if not frequencies or len(frequencies) > MAX_COMB_POINTS:
+        raise ProtocolError(f"梳状谱频点数量必须为1～{MAX_COMB_POINTS}")
     if isinstance(bandwidth, int):
         bandwidths = [bandwidth] * len(frequencies)
     else:
         bandwidths = [int(value) for value in bandwidth]
     if len(bandwidths) != len(frequencies):
         raise ProtocolError("每个频点必须有对应带宽")
+    _validate_comb_bandwidths(bandwidths)
     data = bytearray((0x01, 0x00, len(frequencies)))
     for frequency, point_bandwidth in zip(frequencies, bandwidths):
         data.extend(_u16(frequency, "频率"))
         data.append(_byte(point_bandwidth, "带宽"))
+    _validate_comb_ranges(frequencies, bandwidths)
     if len(data) > MAX_PARAM_LEN:
-        raise ProtocolError("常规多频参数过长")
+        raise ProtocolError("梳状谱参数过长")
     return bytes(data)
 
 
@@ -376,20 +475,33 @@ def attenuation_payload_db(db_value: float) -> bytes:
     return scaled.to_bytes(4, "big")
 
 
-def parse_frequency_list(text: str) -> list[int]:
+def _split_values(text: str) -> list[str]:
     normalized = text.replace("，", ",").replace(";", ",").replace("；", ",")
-    values = [part.strip() for part in normalized.split(",") if part.strip()]
+    return [part.strip() for part in normalized.split(",") if part.strip()]
+
+
+def parse_frequency_list(text: str) -> list[int]:
+    values = _split_values(text)
     if not values:
         raise ProtocolError("请输入至少一个频点")
+    if len(values) > MAX_COMB_POINTS:
+        raise ProtocolError(f"梳状谱最多 {MAX_COMB_POINTS} 个频点")
     try:
         return [int(value) for value in values]
     except ValueError as exc:
         raise ProtocolError("频点必须是用逗号分隔的整数MHz") from exc
 
 
+def comb_group_bandwidth(text: str) -> int | None:
+    """Only expand unambiguous group values. Preserve mixed input for validation."""
+    values = set(_split_values(text))
+    if values == {"8"} or values == {"16"}:
+        return int(values.pop())
+    return None
+
+
 def parse_bandwidth_list(text: str, expected_count: int) -> list[int]:
-    normalized = text.replace("，", ",").replace(";", ",").replace("；", ",")
-    values = [part.strip() for part in normalized.split(",") if part.strip()]
+    values = _split_values(text)
     if len(values) != int(expected_count):
         raise ProtocolError(f"带宽数量必须与频点数量一致（需要{expected_count}个）")
     try:
@@ -398,4 +510,5 @@ def parse_bandwidth_list(text: str, expected_count: int) -> list[int]:
         raise ProtocolError("带宽必须是用逗号分隔的整数") from exc
     if any(not 0 <= value <= 255 for value in bandwidths):
         raise ProtocolError("每个带宽协议值必须在0～255之间")
+    _validate_comb_bandwidths(bandwidths)
     return bandwidths

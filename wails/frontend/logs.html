@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" class="wa-theme-default wa-palette-default wa-light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>DR500 通信日志</title>
+    <link rel="stylesheet" href="/vendor/webawesome/styles/themes/default.css" />
+    <link rel="stylesheet" href="./shared.css" />
+    <link rel="stylesheet" href="./log-view.css" />
+    <script type="module" src="/vendor/webawesome/webawesome.loader.js"></script>
+    <script type="module" src="/vendor/webawesome/translations/zh-cn.js"></script>
+    <script type="module" src="./logs.js"></script>
+  </head>
+  <body>
+    <div class="app-shell log-window">
+      <header class="app-header">
+        <h1 class="section-title"><img class="app-mark" src="./assets/dr500.svg" alt="" draggable="false" />通信日志</h1>
+        <div class="header-status">
+          <span class="status-pill" id="connection-status" data-tone="neutral" role="status">未连接</span>
+        </div>
+        <wa-button class="window-control" appearance="plain" id="window-close" type="button" title="关闭日志窗口" aria-label="关闭日志窗口"><wa-icon src="./assets/icons/x.svg" aria-hidden="true"></wa-icon><span class="sr-only">关闭日志窗口</span></wa-button>
+      </header>
+      <main class="log-content"></main>
+      <p class="log-feedback" role="status" hidden></p>
+    </div>
+  </body>
+</html>

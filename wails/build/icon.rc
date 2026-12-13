@@ -1,0 +1,3 @@
+// From wails/: windres -J rc -O coff -F pe-x86-64 -i build/icon.rc -o icon_windows_amd64.syso
+// Wails v3 looks up icon group 3 when creating a Windows window.
+3 ICON "build/icon.ico"

@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createBands, selectedBands, specialRequest, toggleBand } from "../frontend/output-bands.js";
+
+const legacy = [[300,999],[1000,1999],[2000,3999],[4000,8000]]
+  .map(([lowMHz, highMHz], i) => ({ address: i + 1, lowMHz, highMHz, startMHz: lowMHz, stopMHz: highMHz }));
+const bands = createBands({ legacy, special: { bands: [
+  ...legacy.map(({lowMHz, highMHz}) => ({source: 6, lowMHz, highMHz: Math.min(highMHz, 5999)})),
+  {source: 5, lowMHz: 6000, highMHz: 8000},
+] } });
+
+test("单音、双音、GFSK 和梳状谱共用一个选择，切换信号源和同源频段都会替换，重复点击取消", () => {
+  const selected = new Map();
+  const check = (...expected) => {
+    for (const mode of [49, 50, 51, 40]) {
+      assert.deepEqual(selectedBands(bands, selected, mode), expected, "波形 " + mode);
+    }
+  };
+  check();
+  for (const index of [0, 1, 4, 2, 4, 3]) {
+    toggleBand(selected, bands.special[index]);
+    check(bands.special[index]);
+  }
+  toggleBand(selected, bands.special[3]);
+  check();
+});
+
+test("噪声调频支持四路多选，保留与其他波形相互独立的选择", () => {
+  const selected = new Map();
+  for (const band of bands.noise) toggleBand(selected, band);
+  toggleBand(selected, bands.special[2]);
+  toggleBand(selected, bands.special[4]);
+  assert.deepEqual(selectedBands(bands, selected, 0), [], "不选波形时不能提交上次的频段");
+  assert.deepEqual(selectedBands(bands, selected, 52), bands.noise);
+  toggleBand(selected, bands.noise[1]);
+  assert.deepEqual(selectedBands(bands, selected, 52), [bands.noise[0], bands.noise[2], bands.noise[3]]);
+  assert.deepEqual(selectedBands(bands, selected, 40), [bands.special[4]]);
+  toggleBand(selected, bands.special[4]);
+  assert.deepEqual(selectedBands(bands, selected, 49), []);
+  assert.equal(selectedBands(bands, selected, 52).length, 3);
+});
+
+test("提交只包含所选波形需要的字段，两路梳状谱均按频点顺序提交带宽", () => {
+  const draft = {centerMHz: "6500", points: [
+    {frequencyMHz: "6500", bandwidth: "4"}, {frequencyMHz: "6700", bandwidth: "6"},
+  ]};
+  const request = (mode) => specialRequest(mode, bands.special[4], draft, "60", "123");
+  assert.deepEqual(request(49), {source:5,mode:49,centerMHz:6500,durationSeconds:60,offsetKHz:0});
+  assert.deepEqual(request(50), {source:5,mode:50,centerMHz:6500,durationSeconds:60,offsetKHz:123});
+  assert.deepEqual(request(51), {source:5,mode:51,centerMHz:6500,durationSeconds:60});
+  assert.deepEqual(request(40), {source:5,mode:40,durationSeconds:60,frequenciesText:"6500, 6700",bandwidthsText:"4, 6"});
+  for (const widths of [["4", "6"], ["8", "8"], ["16", "16"]]) {
+    draft.points = [{frequencyMHz: "4500", bandwidth: widths[0]}, {frequencyMHz: "4700", bandwidth: widths[1]}];
+    assert.deepEqual(specialRequest(40, bands.special[3], draft, "2", ""), {
+      source:6,mode:40,durationSeconds:2,frequenciesText:"4500, 4700",bandwidthsText:widths.join(", "),
+    });
+  }
+});
+
+test("单音忽略双音频偏草稿，切回双音时仍采用填写值", () => {
+  const request = (mode, offset) => specialRequest(mode, bands.special[0], {centerMHz: "500"}, "0", offset);
+  assert.equal(request(50, "2345").offsetKHz, 2345);
+  for (const draft of ["2345", "", "20001", undefined]) {
+    assert.equal(request(49, draft).offsetKHz, 0);
+  }
+  assert.equal(request(50, "2345").offsetKHz, 2345);
+});

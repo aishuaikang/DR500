@@ -1,0 +1,185 @@
+.comb-preview, .comb-dialog {
+  --comb-blue: var(--wa-color-brand-fill-loud);
+  --comb-fill: color-mix(in srgb, var(--comb-blue) 17%, transparent);
+  --comb-red: var(--wa-color-danger-fill-loud);
+  --comb-hatch: repeating-linear-gradient(135deg, var(--comb-red) 0 2px, var(--wa-color-danger-fill-quiet) 2px 5px);
+  font-variant-numeric: tabular-nums;
+}
+.comb-heading, .comb-caption, .comb-scale, .comb-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.comb-preview { min-width: 0; }
+.comb-heading { font-size: var(--wa-font-size-s); }
+.comb-heading strong, .comb-caption strong { font-weight: 600; }
+.comb-expand::part(button), .comb-detail wa-button::part(button) {
+  padding-inline: var(--wa-space-2xs);
+  font-size: var(--wa-font-size-xs);
+  height: var(--wa-space-l);
+  min-height: var(--wa-space-l);
+}
+.comb-expand wa-icon { margin-inline-end: var(--wa-space-2xs); }
+.comb-charts {
+  display: grid;
+  gap: var(--wa-space-m);
+  margin-block-start: var(--wa-space-xs);
+}
+.comb-caption, .comb-empty, .comb-note {
+  font-size: var(--wa-font-size-xs);
+  color: var(--wa-color-text-quiet);
+}
+.comb-caption strong { color: var(--wa-color-text-normal); }
+.comb-empty { text-align: center; padding-block: var(--wa-space-s); }
+.comb-note { margin-block-start: var(--wa-space-s); }
+.comb-plot {
+  --comb-height: 3.6em;
+  font-size: var(--wa-font-size-xs);
+  padding-block-start: 1.7em;
+}
+.comb-track, .comb-scale { margin-inline: 1.5em; }
+.comb-track {
+  position: relative;
+  height: var(--comb-height);
+  background: linear-gradient(to right, var(--wa-color-surface-border) 1px, transparent 1px) 0 0 / 25% 100%;
+  box-shadow: inset -1px 0 var(--wa-color-surface-border);
+}
+.comb-track::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: var(--wa-border-width-s) solid var(--wa-color-neutral-border-loud);
+}
+.comb-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.comb-band, .comb-overlap {
+  position: absolute;
+  height: 72%;
+  bottom: 0;
+}
+.comb-band {
+  background: var(--comb-fill);
+  box-shadow: inset 0 0 0 1px var(--wa-color-brand-border-normal);
+}
+.comb-band:is(:hover, .is-current) {
+  background: color-mix(in srgb, var(--comb-blue) 36%, transparent);
+}
+.comb-band.is-current::after {
+  width: var(--wa-space-2xs);
+  background: var(--wa-color-brand-on-quiet);
+}
+.comb-band::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  height: var(--comb-height);
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--comb-blue);
+  z-index: 1;
+  pointer-events: none;
+}
+.comb-band:not(:only-child, .at-edge, .is-current)::after {
+  left: calc(50% - .5px);
+  width: 1px;
+  transform: none;
+}
+.comb-overlap {
+  --min-mark: 3px;
+  z-index: 2;
+  left: min(var(--start), 100% - var(--min-mark));
+  min-width: var(--min-mark);
+  background: var(--comb-hatch);
+  box-shadow: inset 0 0 0 1px var(--comb-red);
+}
+.comb-label {
+  position: absolute;
+  bottom: 100%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  color: var(--wa-color-brand-on-quiet);
+  font-weight: 600;
+}
+.comb-scale {
+  margin-block-start: var(--wa-space-2xs);
+  color: var(--wa-color-text-quiet);
+}
+.comb-scale span:first-child { transform: translateX(-50%); }
+.comb-scale span:last-child { transform: translateX(50%); }
+.point-frequency[data-overlap]::part(number-input) {
+  border-color: var(--wa-color-danger-border-loud);
+  background: var(--wa-color-danger-fill-quiet);
+}
+.point-row:has(.point-frequency[data-overlap]) .point-index {
+  color: var(--wa-color-danger-on-quiet);
+  font-weight: 700;
+}
+.comb-feedback {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--wa-space-xs);
+}
+.comb-feedback .action-hint[data-tone="error"] {
+  color: var(--wa-color-danger-on-quiet);
+  text-wrap: balance;
+}
+.comb-tidy { flex: none; }
+.comb-tidy::part(button) {
+  height: calc(var(--wa-space-l) + var(--wa-space-2xs));
+  min-height: 0;
+  padding-inline: var(--wa-space-xs);
+  font-size: var(--wa-font-size-xs);
+  font-weight: 600;
+}
+.comb-dialog { --width: min(54rem, 94vw); }
+.comb-legend {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--wa-space-l);
+  color: var(--wa-color-text-quiet);
+  font-size: var(--wa-font-size-s);
+}
+.comb-legend span { display: inline-flex; align-items: center; gap: var(--wa-space-xs); }
+.comb-legend span:last-child { margin-inline-start: auto; }
+.comb-legend span:not(:last-child)::before { content: ""; width: 1.2em; height: .8em; }
+.comb-legend span:first-child::before { width: 2px; height: 1.1em; background: var(--comb-blue); }
+.comb-legend span:nth-child(2)::before { background: var(--comb-fill); border: 1px solid var(--comb-blue); }
+.comb-legend span:nth-child(3)::before { background: var(--comb-hatch); }
+.comb-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(21em, .85fr);
+  gap: var(--wa-space-2xs) var(--wa-space-l);
+  align-items: center;
+  margin-block-start: var(--wa-space-m);
+  padding-block-start: var(--wa-space-s);
+  border-block-start: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+}
+.comb-detail h3, .comb-detail p { grid-column: 1 / -1; font-size: var(--wa-font-size-s); }
+.comb-detail .comb-plot { --comb-height: 7em; font-size: var(--wa-font-size-s); }
+.comb-detail table {
+  border-collapse: collapse;
+  text-align: center;
+  white-space: nowrap;
+  font-size: var(--wa-font-size-s);
+}
+.comb-detail th { font-weight: 500; }
+.comb-detail thead { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-xs); }
+.comb-detail :is(th, td) { padding: var(--wa-space-2xs); }
+.comb-detail tbody tr:is(:hover, :focus-within) { outline: 1px solid var(--wa-color-brand-border-normal); }
+.comb-detail tr[data-tone="error"], .comb-warning {
+  background: var(--wa-color-danger-fill-quiet);
+  color: var(--wa-color-danger-on-quiet);
+}
+.comb-warning { padding: var(--wa-space-2xs) var(--wa-space-xs); margin-block-start: var(--wa-space-xs); }
+@media (max-height: 52em) {
+  .comb-charts { gap: var(--wa-space-xs); }
+  .comb-plot { --comb-height: 3em; }
+}
+@media (max-width: 48em) {
+  .comb-detail { grid-template-columns: minmax(0, 1fr); }
+}

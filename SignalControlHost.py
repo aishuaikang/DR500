@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QIODevice, QObject, QPoint, QSaveFile, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFont
 from PyQt5.QtWidgets import (
     QApplication,
@@ -39,15 +39,17 @@ from PyQt5.QtWidgets import (
 )
 
 from signal_control_protocol import (
-    ACK_TEXT,
-    FUNCTION_TEXT,
+    function_name,
     LEGACY_BANDS,
+    MAX_COMB_POINTS,
+    MIN_NOISE_BANDWIDTH_MHZ,
     Frame,
     FrameStreamParser,
     ProtocolError,
     attenuation_payload_db,
     build_frame,
     choose_external_source,
+    comb_group_bandwidth,
     external_command_frequencies,
     external_close_payload,
     external_gfsk_payload,
@@ -57,6 +59,7 @@ from signal_control_protocol import (
     legacy_enable_payload,
     legacy_frequency_payload,
     legacy_frequency_query_payload,
+    legacy_status_text,
     narrowband_payload,
     parse_bandwidth_list,
     parse_frequency_list,
@@ -65,8 +68,9 @@ from signal_control_protocol import (
 )
 
 APP_TITLE = "DR500 功放与信号源控制上位机"
-DEFAULT_HOST = "192.168.2.7"
+DEFAULT_HOST = "192.168.100.109"
 DEFAULT_PORT = 8082
+MAX_LOG_ENTRIES = 2000
 
 
 def now_text() -> str:
@@ -147,6 +151,8 @@ class TcpTransport:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(5.0)
             self._socket = sock
+            if self._stop_event.is_set():
+                return
             sock.connect((host, port))
             sock.settimeout(0.5)
             with self._state_lock:
@@ -170,7 +176,6 @@ class TcpTransport:
                 self.signals.error.emit(reason)
         finally:
             with self._state_lock:
-                was_connected = self._connected
                 self._connected = False
             self._socket = None
             if sock is not None:
@@ -178,8 +183,7 @@ class TcpTransport:
                     sock.close()
                 except OSError:
                     pass
-            if was_connected or not self._stop_event.is_set():
-                self.signals.disconnected.emit(reason)
+            self.signals.disconnected.emit(reason)
 
 
 class LegacySignalCard(QGroupBox):
@@ -199,16 +203,13 @@ class LegacySignalCard(QGroupBox):
 
         self.start_spin.setRange(low, high)
         self.stop_spin.setRange(low, high)
-        defaults = {
-            1: (900, 950),
-            2: (1500, 1540),
-            3: (2400, 2440),
-            4: (5600, 5800),
-        }
-        self.start_spin.setValue(defaults[address][0])
-        self.stop_spin.setValue(defaults[address][1])
+        default_start_mhz = {1: 750, 2: 1500, 3: 2400, 4: 5600}[address]
+        self.start_spin.setValue(default_start_mhz)
+        self.stop_spin.setValue(default_start_mhz + MIN_NOISE_BANDWIDTH_MHZ)
         self.start_spin.setSuffix(" MHz")
         self.stop_spin.setSuffix(" MHz")
+        for spin in (self.start_spin, self.stop_spin):
+            spin.setToolTip(f"每段带宽至少 {MIN_NOISE_BANDWIDTH_MHZ} MHz，起止频率须在通道范围内")
 
         open_button = QPushButton("开启链路")
         close_button = QPushButton("关闭链路")
@@ -281,6 +282,9 @@ class MainWindow(QMainWindow):
         self.narrow_checks: dict[int, QCheckBox] = {}
         self.narrow_status: dict[int, QLabel] = {}
         self.last_narrow_command: dict[int, bool] = {}
+        self.pending_frequency_queries: dict[int, float] = {}
+        self.pending_special_replies: dict[tuple[int, int], float] = {}
+        self.narrow_deadline = 0.0
         self.last_special_source = 0
         self.last_special_function = 0
         self.last_special_pa = 0
@@ -289,7 +293,9 @@ class MainWindow(QMainWindow):
         self.pending_special_status_source = 0
         self.last_heartbeat_sent = 0.0
         self.last_heartbeat_ack = 0.0
+        self.heartbeat_watch_started = 0.0
         self._connection_started = False
+        self._retry_seconds = 1
 
         self.setWindowTitle(APP_TITLE)
         self.resize(1580, 980)
@@ -303,7 +309,14 @@ class MainWindow(QMainWindow):
         self.heartbeat_watch_timer = QTimer(self)
         self.heartbeat_watch_timer.setInterval(1000)
         self.heartbeat_watch_timer.timeout.connect(self._refresh_heartbeat_age)
+        self.heartbeat_watch_timer.timeout.connect(self._expire_pending_replies)
         self.heartbeat_watch_timer.start()
+        self.reconnect_timer = QTimer(self)
+        self.reconnect_timer.setSingleShot(True)
+        self.reconnect_timer.timeout.connect(self._try_connect)
+        self.version_timer = QTimer(self)
+        self.version_timer.setSingleShot(True)
+        self.version_timer.timeout.connect(self._version_timeout)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -358,7 +371,7 @@ class MainWindow(QMainWindow):
     def _build_left_region(self) -> QWidget:
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        title = QLabel("区域一：普通信号打击与窄带控制")
+        title = QLabel("区域一")
         title.setObjectName("regionTitle")
         layout.addWidget(title)
 
@@ -461,15 +474,15 @@ class MainWindow(QMainWindow):
         self.special_source_combo = QComboBox()
         self.special_source_combo.addItem("自动选择（推荐）", 0)
         self.special_source_combo.addItem("Signal05 · 6000～8000MHz · 功放4", 5)
-        self.special_source_combo.addItem("Signal06 · 0～6000MHz · 全局独占", 6)
+        self.special_source_combo.addItem("Signal06 · 300～6000MHz · 全局独占", 6)
         self.special_mode_combo = QComboBox()
         self.special_mode_combo.addItem("单音 0x31", 0x31)
         self.special_mode_combo.addItem("双音 0x32", 0x32)
         self.special_mode_combo.addItem("GFSK 0x33", 0x33)
-        self.special_mode_combo.addItem("常规多频 0x28", 0x28)
+        self.special_mode_combo.addItem("梳状谱 0x28", 0x28)
 
         self.center_frequency_spin = QSpinBox()
-        self.center_frequency_spin.setRange(1, 8000)
+        self.center_frequency_spin.setRange(300, 8000)
         self.center_frequency_spin.setValue(4500)
         self.center_frequency_spin.setSuffix(" MHz")
         self.offset_spin = QSpinBox()
@@ -478,13 +491,18 @@ class MainWindow(QMainWindow):
         self.offset_spin.setSuffix(" kHz")
         self.multi_frequency_edit = QLineEdit("4100, 4200")
         self.multi_frequency_edit.setPlaceholderText("用逗号分隔，例如：4100, 4200")
-        self.bandwidth_spin = QSpinBox()
-        self.bandwidth_spin.setRange(0, 255)
-        self.bandwidth_spin.setValue(10)
-        self.multi_bandwidth_edit = QLineEdit("10, 10")
-        self.multi_bandwidth_edit.setPlaceholderText(
-            "与频点一一对应，例如：10, 20"
+        self.multi_bandwidth_edit = QLineEdit("4, 4")
+        self.multi_bandwidth_edit.setPlaceholderText("按频点顺序输入，例如 2, 4")
+        self.multi_bandwidth_edit.setToolTip(
+            "每档 2.5 MHz，多个值用逗号分隔。8（20 MHz）或 16（40 MHz）须整组一致。"
         )
+        self.multi_bandwidth_combo = QComboBox()
+        self.multi_bandwidth_combo.addItem("整组设置")
+        for value in (1, 2, 4, 6, 8, 12, 16):
+            self.multi_bandwidth_combo.addItem(f"{value * 2.5:g} MHz（{value}）", value)
+        bandwidth_row = QHBoxLayout()
+        bandwidth_row.addWidget(self.multi_bandwidth_edit, 1)
+        bandwidth_row.addWidget(self.multi_bandwidth_combo)
         self.attenuation_spin = QDoubleSpinBox()
         self.attenuation_spin.setRange(10.0, 40.0)
         self.attenuation_spin.setDecimals(3)
@@ -494,16 +512,14 @@ class MainWindow(QMainWindow):
 
         self.center_label = QLabel("中心频率：")
         self.offset_label = QLabel("频偏：")
-        self.multi_label = QLabel("多频频点：")
-        self.bandwidth_label = QLabel("统一带宽协议值：")
-        self.multi_bandwidth_label = QLabel("各频点带宽：")
+        self.multi_label = QLabel(f"频点（最多{MAX_COMB_POINTS}个）：")
+        self.multi_bandwidth_label = QLabel("逐点带宽协议值：")
         form.addRow("信号源：", self.special_source_combo)
         form.addRow("输出类型：", self.special_mode_combo)
         form.addRow(self.center_label, self.center_frequency_spin)
         form.addRow(self.offset_label, self.offset_spin)
         form.addRow(self.multi_label, self.multi_frequency_edit)
-        form.addRow(self.bandwidth_label, self.bandwidth_spin)
-        form.addRow(self.multi_bandwidth_label, self.multi_bandwidth_edit)
+        form.addRow(self.multi_bandwidth_label, bandwidth_row)
         form.addRow("衰减值：", self.attenuation_spin)
         layout.addLayout(form)
 
@@ -557,7 +573,11 @@ class MainWindow(QMainWindow):
         self.special_mode_combo.currentIndexChanged.connect(self._update_special_fields)
         self.special_source_combo.currentIndexChanged.connect(self._update_special_fields)
         self.center_frequency_spin.valueChanged.connect(self._update_route_hint)
-        self.multi_frequency_edit.textChanged.connect(self._update_special_fields)
+        self.multi_frequency_edit.textChanged.connect(self._sync_comb_bandwidth)
+        self.multi_frequency_edit.textChanged.connect(self._update_route_hint)
+        self.multi_bandwidth_edit.editingFinished.connect(self._sync_comb_bandwidth)
+        self.multi_bandwidth_edit.textChanged.connect(self._update_route_hint)
+        self.multi_bandwidth_combo.currentIndexChanged.connect(self._fill_comb_bandwidth)
         self._update_special_fields()
         return group
 
@@ -575,6 +595,11 @@ class MainWindow(QMainWindow):
         self.heartbeat_status_label.setObjectName("heartbeatStatus")
         send_button = QPushButton("立即发送心跳")
         send_button.clicked.connect(lambda: self._send_heartbeat(force_log=True))
+        self.version_button = QPushButton("查询版本")
+        self.version_button.setEnabled(False)
+        self.version_button.clicked.connect(self._query_version)
+        self.version_label = QLabel("版本未查询")
+        self.version_label.setWordWrap(True)
         self.heartbeat_interval_spin.valueChanged.connect(self._restart_heartbeat_timer)
         self.auto_heartbeat_check.toggled.connect(self._restart_heartbeat_timer)
         layout.addWidget(self.auto_heartbeat_check, 0, 0)
@@ -583,6 +608,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(send_button, 1, 0, 1, 3)
         layout.addWidget(self.heartbeat_log_check, 2, 0, 1, 3)
         layout.addWidget(self.heartbeat_status_label, 3, 0, 1, 3)
+        layout.addWidget(self.version_label, 4, 0, 1, 2)
+        layout.addWidget(self.version_button, 4, 2)
         layout.setColumnStretch(0, 1)
         return group
 
@@ -608,6 +635,7 @@ class MainWindow(QMainWindow):
         buttons.addWidget(clear_button)
         self.log_edit = QTextEdit()
         self.log_edit.setReadOnly(True)
+        self.log_edit.document().setMaximumBlockCount(MAX_LOG_ENTRIES)
         self.log_edit.setMinimumHeight(175)
         self.log_edit.setFont(QFont("Consolas", 9))
         layout.addLayout(buttons)
@@ -624,7 +652,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self.connect_button.clicked.connect(self._connect_device)
-        self.disconnect_button.clicked.connect(self.transport.disconnect)
+        self.disconnect_button.clicked.connect(self._disconnect_device)
         self.transport.signals.connected.connect(self._on_connected)
         self.transport.signals.disconnected.connect(self._on_disconnected)
         self.transport.signals.error.connect(self._on_error)
@@ -662,57 +690,96 @@ class MainWindow(QMainWindow):
         )
 
     def _connect_device(self) -> None:
-        host = self.host_edit.text().strip()
-        if not host:
+        if not self.host_edit.text().strip():
             self._show_error("请输入设备IP地址")
             return
         self._connection_started = True
+        self._retry_seconds = 1
         self.connect_button.setEnabled(False)
+        self.disconnect_button.setEnabled(True)
+        self.disconnect_button.setText("取消连接")
+        self.host_edit.setEnabled(False)
+        self.port_spin.setEnabled(False)
         self.connection_status.setText("● 连接中…")
         self.connection_status.setStyleSheet("color:#d17b00;font-weight:600")
+        self._try_connect()
+
+    def _try_connect(self) -> None:
+        if not self._connection_started:
+            return
+        host = self.host_edit.text().strip()
         self._log("INFO", f"正在连接 {host}:{self.port_spin.value()}")
         self.transport.connect(host, self.port_spin.value())
 
+    def _disconnect_device(self) -> None:
+        self._connection_started = False
+        self.heartbeat_timer.stop()
+        self.version_timer.stop()
+        self.disconnect_button.setEnabled(False)
+        if self.reconnect_timer.isActive():
+            self.reconnect_timer.stop()
+            self._on_disconnected("已停止重连")
+        else:
+            self.transport.disconnect()
+
     def _on_connected(self) -> None:
-        self.connect_button.setEnabled(False)
-        self.disconnect_button.setEnabled(True)
-        self.host_edit.setEnabled(False)
-        self.port_spin.setEnabled(False)
-        self.connection_status.setText("● 已连接")
+        if not self._connection_started or not self.transport.connected:
+            return
+        self._retry_seconds = 1
+        self.disconnect_button.setText("断开")
+        self.version_button.setEnabled(True)
+        self.connection_status.setText("● TCP 已连接")
         self.connection_status.setStyleSheet("color:#16803a;font-weight:700")
         self.device_status.setText("● 等待心跳应答")
         self.device_status.setStyleSheet("color:#d17b00;font-weight:600")
         self.statusBar().showMessage("TCP连接成功")
         self._log("INFO", "TCP连接成功")
+        self.last_heartbeat_sent = 0.0
         self.last_heartbeat_ack = 0.0
         self._restart_heartbeat_timer()
         self._send_heartbeat(force_log=True)
 
     def _on_disconnected(self, reason: str) -> None:
         self.heartbeat_timer.stop()
-        self.connect_button.setEnabled(True)
-        self.disconnect_button.setEnabled(False)
-        self.host_edit.setEnabled(True)
-        self.port_spin.setEnabled(True)
-        self.connection_status.setText("● 未连接")
-        self.connection_status.setStyleSheet("color:#6b7780")
+        self.version_timer.stop()
+        self.version_button.setEnabled(False)
+        self.version_label.setText("版本未查询")
+        self.last_response_label.setText("暂无应答")
+        retry = self._connection_started
+        self.connect_button.setEnabled(not retry)
+        self.disconnect_button.setEnabled(retry)
+        self.disconnect_button.setText("停止重连" if retry else "断开")
+        self.host_edit.setEnabled(not retry)
+        self.port_spin.setEnabled(not retry)
+        self.connection_status.setText("● 正在重连…" if retry else "● 未连接")
+        self.connection_status.setStyleSheet("color:#d17b00" if retry else "color:#6b7780")
         self.device_status.setText("● 设备离线")
         self.device_status.setStyleSheet("color:#c62828;font-weight:700")
         self.heartbeat_status_label.setText("未连接")
+        self.pending_frequency_queries.clear()
+        self.pending_special_replies.clear()
+        self.last_narrow_command.clear()
+        for label in self.narrow_status.values():
+            label.setText("状态未知")
+            label.setStyleSheet("")
+        self.special_status_label.setText("当前输出：连接已断开，状态未知")
+        self.special_status_label.setStyleSheet("")
+        self.last_special_source = self.last_special_pa = self.last_special_function = 0
         self.active_special_source = 0
         self.active_special_pa = 0
         self.pending_special_status_source = 0
         self.special_pa_status_label.setText("功放状态：连接已断开，当前链路未知")
         self.special_pa_status_label.setStyleSheet("color:#52606d")
+        if retry:
+            reason += f"，{self._retry_seconds}秒后自动重连"
+            self.reconnect_timer.start(self._retry_seconds * 1000)
+            self._retry_seconds = min(30, self._retry_seconds * 2)
         self.statusBar().showMessage(reason)
         self._log("WARN", reason)
 
     def _on_error(self, message: str) -> None:
         self._log("ERROR", message)
         self.statusBar().showMessage(message, 6000)
-        if not self.transport.connected:
-            self.connect_button.setEnabled(True)
-            self.disconnect_button.setEnabled(False)
 
     def _send_command(
         self,
@@ -731,7 +798,7 @@ class MainWindow(QMainWindow):
         if not self.transport.send(frame):
             return False
         if log_frame:
-            name = FUNCTION_TEXT.get(function, f"0x{function:02X}")
+            name = function_name(address, function, query=len(params) == 6 and params[0] == 0)
             suffix = f" · {description}" if description else ""
             self._log("TX", f"ADDR=0x{address:02X} {name}{suffix}\n    {bytes_hex(frame)}")
         return True
@@ -761,7 +828,9 @@ class MainWindow(QMainWindow):
         except ProtocolError as exc:
             self._show_error(str(exc))
             return
-        self._send_command(address, 0x28, payload, f"查询Signal{address:02d}频段")
+        if address not in self.pending_frequency_queries and self._send_command(
+                address, 0x28, payload, f"查询Signal{address:02d}频段"):
+            self.pending_frequency_queries[address] = time.monotonic() + 8
 
     def _legacy_status_query(self, address: int) -> None:
         self._send_command(address, 0x13, b"", f"查询Signal{address:02d}状态")
@@ -778,6 +847,9 @@ class MainWindow(QMainWindow):
         if not selected:
             self._show_error("请先选择至少一个普通信号源")
             return
+        if len(selected) == 1:
+            self._legacy_enable(selected[0].address, enabled)
+            return
         entries = [(card.address, enabled) for card in selected]
         try:
             payload = legacy_enable_payload(entries)
@@ -785,21 +857,28 @@ class MainWindow(QMainWindow):
             self._show_error(str(exc))
             return
         text = "开启" if enabled else "关闭"
-        self._send_command(0xFF, 0x21, payload, f"批量{text}Signal01～04")
+        names = "、".join(f"Signal{card.address:02d}" for card in selected)
+        self._send_command(0xFF, 0x21, payload, f"批量{text}{names}")
 
     def _batch_legacy_frequency(self) -> None:
         selected = self._selected_legacy()
         if not selected:
             self._show_error("请先选择至少一个普通信号源")
             return
+        if len(selected) == 1:
+            self._legacy_frequency(*selected[0].frequency_values())
+            return
         try:
             payload = legacy_frequency_payload([card.frequency_values() for card in selected])
         except ProtocolError as exc:
             self._show_error(str(exc))
             return
-        self._send_command(0xFF, 0x28, payload, "批量设置普通信号频段")
+        self._send_command(0xFF, 0x28, payload)
 
     def _send_narrowband(self, entries: list[tuple[int, bool]]) -> None:
+        if self.last_narrow_command:
+            self.statusBar().showMessage("窄带控制正在等待设备应答", 3000)
+            return
         try:
             payload = narrowband_payload(entries)
         except ProtocolError as exc:
@@ -810,6 +889,7 @@ class MainWindow(QMainWindow):
         )
         if self._send_command(0xFF, 0x2C, payload, description):
             self.last_narrow_command = dict(entries)
+            self.narrow_deadline = time.monotonic() + 8
             for address, enabled in entries:
                 self.narrow_status[address].setText("命令已发送：" + ("打开" if enabled else "关闭"))
 
@@ -854,19 +934,24 @@ class MainWindow(QMainWindow):
             return 3
         return 4
 
-    def _uses_independent_multi_bandwidth(self) -> bool:
-        if self._special_mode() != 0x28:
-            return False
-        preferred = self._preferred_special_source()
-        if preferred == 5:
-            return True
-        if preferred == 6:
-            return False
+    def _fill_comb_bandwidth(self, index: int) -> None:
+        value = self.multi_bandwidth_combo.itemData(index)
+        if value is None:
+            return
+        self.multi_bandwidth_combo.setCurrentIndex(0)
+        self._set_comb_bandwidth(value)
+
+    def _sync_comb_bandwidth(self) -> None:
+        value = comb_group_bandwidth(self.multi_bandwidth_edit.text())
+        if value is not None:
+            self._set_comb_bandwidth(value)
+
+    def _set_comb_bandwidth(self, value: int) -> None:
         try:
-            source, _ = self._resolve_special_source()
+            count = len(parse_frequency_list(self.multi_frequency_edit.text()))
         except ProtocolError:
-            return False
-        return source == 5
+            return
+        self.multi_bandwidth_edit.setText(", ".join([str(value)] * count))
 
     def _start_special_output(self) -> None:
         try:
@@ -874,24 +959,18 @@ class MainWindow(QMainWindow):
             command_frequencies = external_command_frequencies(source, frequencies)
             function = self._special_mode()
             if function == 0x28:
-                if source == 5:
-                    bandwidth = parse_bandwidth_list(
-                        self.multi_bandwidth_edit.text(), len(frequencies)
-                    )
-                else:
-                    bandwidth = self.bandwidth_spin.value()
-                payload = external_multifrequency_payload(command_frequencies, bandwidth)
-                description = f"Signal{source:02d} 常规多频 {frequencies}MHz"
+                bandwidths = parse_bandwidth_list(self.multi_bandwidth_edit.text(), len(frequencies))
+                payload = external_multifrequency_payload(command_frequencies, bandwidths)
+                description = f"Signal{source:02d} 梳状谱 {frequencies}MHz"
                 if source == 5:
                     description += f"（下发频率{command_frequencies}MHz）"
             elif function in (0x31, 0x32):
-                payload = external_tone_payload(
-                    command_frequencies[0], self.offset_spin.value()
-                )
+                offset_khz = self.offset_spin.value() if function == 0x32 else 0
+                payload = external_tone_payload(command_frequencies[0], offset_khz)
                 mode_name = "单音" if function == 0x31 else "双音"
                 description = (
                     f"Signal{source:02d} {mode_name} 中心={frequencies[0]}MHz "
-                    f"频偏={self.offset_spin.value()}kHz"
+                    f"频偏={offset_khz}kHz"
                 )
                 if source == 5:
                     description += f"（下发中心={command_frequencies[0]}MHz）"
@@ -907,6 +986,7 @@ class MainWindow(QMainWindow):
         if self._send_command(source, function, payload, description):
             self.last_special_source = source
             self.last_special_function = function
+            self.pending_special_replies[source, function] = time.monotonic() + 8
             self.last_special_pa = self._special_pa_for(source, frequencies)
             self.special_status_label.setText(f"当前输出：等待Signal{source:02d}应答")
             self.special_status_label.setStyleSheet("color:#d17b00;font-weight:600")
@@ -980,29 +1060,30 @@ class MainWindow(QMainWindow):
         ):
             self.last_special_source = source
             self.last_special_function = 0x0D
+            self.pending_special_replies[source, 0x0D] = time.monotonic() + 8
             self.special_status_label.setText(f"当前输出：等待关闭Signal{source:02d}")
             self.special_status_label.setStyleSheet("color:#d17b00;font-weight:600")
 
     def _update_special_fields(self) -> None:
         mode = self._special_mode()
         is_multi = mode == 0x28
-        has_offset = mode in (0x31, 0x32)
+        has_offset = mode == 0x32
         self.center_label.setVisible(not is_multi)
         self.center_frequency_spin.setVisible(not is_multi)
         self.offset_label.setVisible(has_offset)
         self.offset_spin.setVisible(has_offset)
         self.multi_label.setVisible(is_multi)
         self.multi_frequency_edit.setVisible(is_multi)
-        independent_bandwidth = is_multi and self._uses_independent_multi_bandwidth()
-        self.bandwidth_label.setVisible(is_multi and not independent_bandwidth)
-        self.bandwidth_spin.setVisible(is_multi and not independent_bandwidth)
-        self.multi_bandwidth_label.setVisible(independent_bandwidth)
-        self.multi_bandwidth_edit.setVisible(independent_bandwidth)
+        self.multi_bandwidth_label.setVisible(is_multi)
+        self.multi_bandwidth_edit.setVisible(is_multi)
+        self.multi_bandwidth_combo.setVisible(is_multi)
         self._update_route_hint()
 
     def _update_route_hint(self) -> None:
         try:
             source, frequencies = self._resolve_special_source()
+            if self._special_mode() == 0x28:
+                parse_bandwidth_list(self.multi_bandwidth_edit.text(), len(frequencies))
             if source == 5:
                 route = "功放4（6～8GHz）"
             else:
@@ -1029,6 +1110,7 @@ class MainWindow(QMainWindow):
     def _restart_heartbeat_timer(self) -> None:
         self.heartbeat_timer.stop()
         if self.transport.connected and self.auto_heartbeat_check.isChecked():
+            self.heartbeat_watch_started = time.monotonic()
             self.heartbeat_timer.start(self.heartbeat_interval_spin.value() * 1000)
 
     def _send_heartbeat(self, force_log: bool = False) -> None:
@@ -1044,18 +1126,62 @@ class MainWindow(QMainWindow):
                 self._log("TX", f"心跳\n    {bytes_hex(frame)}")
 
     def _refresh_heartbeat_age(self) -> None:
-        if not self.transport.connected:
+        if not self.transport.connected or not self.heartbeat_timer.isActive():
             return
-        if self.last_heartbeat_ack <= 0:
-            return
-        age = time.monotonic() - self.last_heartbeat_ack
+        age = time.monotonic() - max(self.heartbeat_watch_started, self.last_heartbeat_ack)
         if age > max(15, self.heartbeat_interval_spin.value() * 2):
             self.device_status.setText("● 心跳应答超时")
             self.device_status.setStyleSheet("color:#c62828;font-weight:700")
-            self.heartbeat_status_label.setText(f"最后心跳应答：{age:.1f}秒前")
+            self._log("WARN", "心跳应答超时，正在自动重连")
+            self.heartbeat_timer.stop()
+            self.transport.disconnect()
+
+    def _query_version(self) -> None:
+        if not self.version_timer.isActive() and self._send_command(0, 0x0B):
+            self.version_button.setEnabled(False)
+            self.version_label.setText("查询中…")
+            self.version_timer.start(3000)
+
+    def _version_timeout(self) -> None:
+        self.version_button.setEnabled(self.transport.connected)
+        self.version_label.setText("查询超时")
+        self.last_response_label.setText("设备版本查询超时")
+        self._log("WARN", "设备版本查询超时")
 
     def _on_frame(self, frame: Frame) -> None:
-        if frame.address == 0x00 and frame.function == 0x0A:
+        if not self._connection_started:
+            return
+        if frame.function in (0x0A, 0x0B) and frame.address != 0:
+            self._log("WARN", f"忽略设备地址异常的应答\n    {frame.hex()}")
+            return
+        if frame.function == 0x0B:
+            if not self.version_timer.isActive() or (frame.ack == 0 and not frame.params):
+                self._log("WARN", f"忽略回显或非本次版本应答\n    {frame.hex()}")
+                return
+            self.version_timer.stop()
+            self.version_button.setEnabled(True)
+            try:
+                message = f"设备软件版本 V{frame.device_version()}"
+                level = "RX"
+            except ProtocolError as exc:
+                message = f"设备版本查询失败：{exc}"
+                level = "ERROR"
+            self.version_label.setText(message)
+            self.last_response_label.setText(message)
+            self._log(level, f"{message}\n    {frame.hex()}")
+            return
+        if frame.function == 0x0A:
+            if frame.ack == 0xFF or self.last_heartbeat_sent <= self.last_heartbeat_ack:
+                if self.heartbeat_log_check.isChecked():
+                    self._log("WARN", f"忽略回显或重复心跳\n    {frame.hex()}")
+                return
+            if not frame.is_heartbeat_reply():
+                message = f"心跳失败：{frame.ack_text}" if frame.ack else "心跳应答格式错误"
+                self.device_status.setText("● 心跳异常")
+                self.device_status.setStyleSheet("color:#c62828;font-weight:700")
+                self.heartbeat_status_label.setText(message)
+                self._log("ERROR", f"{message}\n    {frame.hex()}")
+                return
             self.last_heartbeat_ack = time.monotonic()
             latency_ms = max(0.0, (self.last_heartbeat_ack - self.last_heartbeat_sent) * 1000.0)
             self.device_status.setText("● 设备正常")
@@ -1065,62 +1191,82 @@ class MainWindow(QMainWindow):
                 self._log("RX", f"心跳应答 · {latency_ms:.1f}ms\n    {frame.hex()}")
             return
 
-        ack_text = ACK_TEXT.get(frame.ack, f"0x{frame.ack:02X}")
-        function_text = FUNCTION_TEXT.get(frame.function, f"0x{frame.function:02X}")
+        query = frame.function == 0x28 and frame.address in self.pending_frequency_queries
+        function_text = function_name(frame.address, frame.function, query=query)
+        legacy_write = frame.function in (0x21, 0x28) and frame.address not in (5, 6) and not query
+        if legacy_write:
+            level, result = self._apply_legacy_results(frame)
+        else:
+            level = "RX" if frame.ack == 0 else "ERROR"
+            result = frame.ack_text
         self.last_response_label.setText(
             f"{now_text()} · 地址0x{frame.address:02X} · {function_text} · "
-            f"ACK=0x{frame.ack:02X}（{ack_text}） · 参数={bytes_hex(frame.params) or '无'}"
+            f"ACK=0x{frame.ack:02X} · {result} · 参数={bytes_hex(frame.params) or '无'}"
         )
-        level = "RX" if frame.ack == 0 else "ERROR"
         self._log(
             level,
-            f"ADDR=0x{frame.address:02X} {function_text} ACK=0x{frame.ack:02X} {ack_text}\n"
+            f"ADDR=0x{frame.address:02X} {function_text} ACK=0x{frame.ack:02X} {result}\n"
             f"    {frame.hex()}",
         )
-        self._apply_response_state(frame)
+        if not legacy_write:
+            self._apply_response_state(frame)
+
+    def _apply_legacy_results(self, frame: Frame) -> tuple[str, str]:
+        try:
+            results = frame.legacy_results()
+        except ProtocolError as exc:
+            return "WARN", str(exc)
+        action = "链路控制" if frame.function == 0x21 else "频段设置"
+        summary = []
+        for address, status in results.items():
+            text = frame.ack_text if frame.ack else legacy_status_text(frame.function, status)
+            self.legacy_cards[address].set_status(f"{action}：{text}", status == 0)
+            summary.append(f"Signal{address:02d} {text}")
+        level = "ERROR" if frame.ack or any(results.values()) else "RX"
+        return level, "、".join(summary) or frame.ack_text
+
+    def _expire_pending_replies(self) -> None:
+        now = time.monotonic()
+        if self.last_narrow_command and now >= self.narrow_deadline:
+            for address in self.last_narrow_command:
+                self.narrow_status[address].setText("应答超时，状态未知")
+                self.narrow_status[address].setStyleSheet("color:#c62828")
+            self.last_narrow_command.clear()
+        for address, deadline in list(self.pending_frequency_queries.items()):
+            if now >= deadline:
+                self.legacy_cards[address].set_status("频段查询：应答超时", False)
+                del self.pending_frequency_queries[address]
+        for key, deadline in list(self.pending_special_replies.items()):
+            if now >= deadline:
+                self.special_status_label.setText(f"Signal{key[0]:02d} 应答超时，状态未知")
+                self.special_status_label.setStyleSheet("color:#c62828")
+                del self.pending_special_replies[key]
 
     def _apply_response_state(self, frame: Frame) -> None:
-        if (
-            frame.function == 0x28
-            and frame.address in self.legacy_cards
-            and frame.ack == 0
-            and len(frame.params) == 6
-            and frame.params[0] == 0x00
-            and frame.params[1] in self.legacy_cards
-        ):
-            address = frame.params[1]
-            start_mhz = int.from_bytes(frame.params[2:4], "big")
-            stop_mhz = int.from_bytes(frame.params[4:6], "big")
+        if frame.ack == 0xFF:
+            return
+        if frame.address in (5, 6) and frame.function in (0x0D, 0x28, 0x31, 0x32, 0x33):
+            key = (frame.address, frame.function)
+            if frame.params or key not in self.pending_special_replies:
+                return
+            del self.pending_special_replies[key]
+        if frame.function == 0x28 and frame.address in self.pending_frequency_queries:
+            address = frame.address
             card = self.legacy_cards[address]
-            low, high, _ = LEGACY_BANDS[address]
-            if low <= start_mhz <= stop_mhz <= high:
+            if frame.ack:
+                card.set_status(f"频段查询失败：{frame.ack_text}", False)
+            else:
+                try:
+                    start_mhz, stop_mhz = frame.frequency_range()
+                except ProtocolError:
+                    return
                 card.start_spin.setValue(start_mhz)
                 card.stop_spin.setValue(stop_mhz)
                 card.set_status(
                     f"频段查询：{start_mhz}～{stop_mhz}MHz，带宽{stop_mhz - start_mhz}MHz",
                     True,
                 )
-            else:
-                card.set_status(
-                    f"频段应答超出范围：{start_mhz}～{stop_mhz}MHz",
-                    False,
-                )
-        elif (
-            frame.function in (0x21, 0x28)
-            and frame.address not in (5, 6)
-            and len(frame.params) >= 3
-            and frame.params[0] == 0
-        ):
-            for offset in range(1, len(frame.params) - 1, 2):
-                address = frame.params[offset]
-                status = frame.params[offset + 1]
-                card = self.legacy_cards.get(address)
-                if card:
-                    action = "链路控制" if frame.function == 0x21 else "频段设置"
-                    card.set_status(
-                        f"{action}：{ACK_TEXT.get(status, f'状态0x{status:02X}')}",
-                        status == 0,
-                    )
+            del self.pending_frequency_queries[address]
         elif frame.function == 0x13 and frame.address in self.legacy_cards:
             card = self.legacy_cards[frame.address]
             if frame.ack != 0:
@@ -1171,6 +1317,8 @@ class MainWindow(QMainWindow):
             if self.pending_special_status_source == frame.address:
                 self.pending_special_status_source = 0
         elif frame.function == 0x2C:
+            if frame.address != 0xFF or frame.params or not self.last_narrow_command:
+                return
             ok = frame.ack == 0
             for address, enabled in self.last_narrow_command.items():
                 self.narrow_status[address].setText(
@@ -1181,11 +1329,12 @@ class MainWindow(QMainWindow):
                     else "color:#52606d" if ok
                     else "color:#c62828;font-weight:600"
                 )
+            self.last_narrow_command.clear()
         elif frame.address in (5, 6) and frame.function in (0x28, 0x31, 0x32, 0x33):
             if frame.ack == 0:
                 self.special_status_label.setText(
                     f"当前输出：Signal{frame.address:02d} 已启动 · "
-                    f"{FUNCTION_TEXT.get(frame.function, hex(frame.function))}"
+                    f"{frame.function_text}"
                 )
                 self.special_status_label.setStyleSheet("color:#16803a;font-weight:700")
                 self.last_special_source = frame.address
@@ -1230,22 +1379,47 @@ class MainWindow(QMainWindow):
         color = colors.get(level, "#334e5c")
         safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         safe = safe.replace("\n", "<br>&nbsp;&nbsp;&nbsp;&nbsp;")
+        bar = self.log_edit.verticalScrollBar()
+        follow = bar.value() == bar.maximum()
+        if not follow:
+            # 记录首行位置，淘汰旧日志时保持当前阅读位置。
+            anchor = self.log_edit.cursorForPosition(QPoint(0, 0))
+            top = self.log_edit.cursorRect(anchor).top()
         self.log_edit.append(
             f"<span style='color:{color}'><b>[{now_text()}] {level}</b> {safe}</span>"
         )
-        bar = self.log_edit.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        if follow:
+            bar.setValue(bar.maximum())
+        else:
+            bar.setValue(bar.value() + self.log_edit.cursorRect(anchor).top() - top)
 
     def _save_log(self) -> None:
         default_name = f"DR500_log_{datetime.now():%Y%m%d_%H%M%S}.txt"
         filename, _ = QFileDialog.getSaveFileName(
             self, "保存通信日志", str(Path.cwd() / default_name), "文本文件 (*.txt)"
         )
-        if filename:
-            Path(filename).write_text(self.log_edit.toPlainText(), encoding="utf-8")
-            self.statusBar().showMessage(f"日志已保存：{filename}", 5000)
+        if not filename:
+            return
+
+        data = self.log_edit.toPlainText().encode("utf-8")
+        output = QSaveFile(filename)
+        if not output.open(QIODevice.WriteOnly | QIODevice.Text):
+            self._show_error(f"无法打开日志文件：{output.errorString()}")
+            return
+        if output.write(data) != len(data):
+            error = output.errorString()
+            output.cancelWriting()
+            self._show_error(f"写入通信日志失败：{error}")
+            return
+        if not output.commit():
+            self._show_error(f"保存通信日志失败：{output.errorString()}")
+            return
+        self.statusBar().showMessage(f"日志已保存：{filename}", 5000)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._connection_started = False
+        self.reconnect_timer.stop()
+        self.version_timer.stop()
         self.heartbeat_timer.stop()
         self.transport.disconnect()
         event.accept()

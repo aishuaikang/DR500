@@ -4,168 +4,124 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light" />
-    <title>DR500 功放与信号源控制上位机</title>
+    <title>DR500 操作台</title>
     <link rel="stylesheet" href="/vendor/webawesome/styles/themes/default.css" />
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./shared.css" />
+    <link rel="stylesheet" href="./frequency-fields.css" />
+    <link rel="stylesheet" href="./comb-preview.css" />
+    <link rel="stylesheet" href="./output-display.css" />
+    <link rel="stylesheet" href="./operation.css" />
     <script type="module" src="/vendor/webawesome/webawesome.loader.js"></script>
     <script type="module" src="/vendor/webawesome/translations/zh-cn.js"></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./operation.js"></script>
   </head>
   <body>
     <div class="app-shell">
       <header class="app-header">
-        <div class="app-identity">
-          <img class="brand-icon" src="./assets/dr500-mark.png" alt="" width="37" height="40" />
-          <span class="app-mark">DR500</span>
-          <h1 class="app-name">详细控制</h1>
+        <div class="brand">
+          <img class="app-mark" src="./assets/dr500.svg" alt="" draggable="false" />
+          <strong>DR500</strong>
         </div>
-        <div class="header-status" aria-live="polite">
-          <wa-button type="button" class="button button--quiet" appearance="plain" id="open-operation">返回操作台</wa-button>
+        <h1>操作台</h1>
+        <button type="button" id="connection-toggle" popovertarget="connection-panel" title="设备连接设置">
           <span class="status-pill" id="connection-status" data-tone="neutral">未连接</span>
-          <span class="status-pill" id="device-status" data-tone="neutral">设备状态未知</span>
-          <div class="window-controls" role="group" aria-label="窗口控制">
-            <wa-button class="window-control" appearance="plain" id="window-minimize" type="button" aria-label="最小化窗口" title="最小化窗口"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11" /></svg><span class="sr-only">最小化窗口</span></wa-button>
-            <wa-button class="window-control" appearance="plain" id="window-maximize" type="button" aria-label="最大化或还原窗口" title="最大化或还原窗口"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1.5" /></svg><span class="sr-only">最大化或还原窗口</span></wa-button>
-            <wa-button class="window-control window-control--close" appearance="plain" id="window-close" type="button" aria-label="关闭窗口" title="关闭窗口"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9" /></svg><span class="sr-only">关闭窗口</span></wa-button>
-          </div>
+          <span id="device-address"></span>
+          <wa-icon src="./assets/icons/chevron-down.svg" aria-hidden="true"></wa-icon>
+        </button>
+        <wa-button type="button" id="connect-button" size="s" variant="brand">连接设备</wa-button>
+        <wa-button class="view-link" appearance="plain" id="open-logs" type="button" title="打开独立日志窗口"><wa-icon slot="start" src="./assets/icons/file-text.svg" aria-hidden="true"></wa-icon>通信日志</wa-button>
+        <div class="window-controls" role="group" aria-label="窗口控制">
+          <wa-button class="window-control" appearance="plain" id="window-minimize" type="button" aria-label="最小化窗口" title="最小化窗口"><wa-icon src="./assets/icons/minus.svg" aria-hidden="true"></wa-icon><span class="sr-only">最小化窗口</span></wa-button>
+          <wa-button class="window-control" appearance="plain" id="window-maximize" type="button" aria-label="最大化或还原窗口" title="最大化或还原窗口"><wa-icon src="./assets/icons/square.svg" aria-hidden="true"></wa-icon><span class="sr-only">最大化或还原窗口</span></wa-button>
+          <wa-button class="window-control" appearance="plain" id="window-close" type="button" aria-label="关闭窗口" title="关闭窗口"><wa-icon src="./assets/icons/x.svg" aria-hidden="true"></wa-icon><span class="sr-only">关闭窗口</span></wa-button>
         </div>
       </header>
 
-      <section class="connection-bar" aria-labelledby="connection-title">
-        <h2 id="connection-title">连接控制</h2>
-        <div class="connection-fields">
-          <wa-input id="host" label="设备 IP" size="s" value="192.168.2.7" autocomplete="off" spellcheck="false" required></wa-input>
-          <wa-number-input id="port" label="端口" size="s" min="1" max="65535" step="1" value="8082" without-steppers required></wa-number-input>
-          <wa-button type="button" class="button button--primary" variant="brand" appearance="filled" id="connect-button">连接设备</wa-button>
-          <wa-button type="button" class="button" appearance="outlined" id="disconnect-button" disabled>断开</wa-button>
+      <aside id="connection-panel" class="connection-panel" popover="auto" aria-labelledby="connection-title">
+        <h2 class="section-title" id="connection-title">设备连接</h2>
+        <form class="connection-form" id="connection-form" novalidate>
+          <wa-input id="host" size="s" label="设备 IP" value="192.168.100.109" required autocomplete="off" spellcheck="false"></wa-input>
+          <wa-number-input id="port" size="s" label="端口" min="1" max="65535" step="1" value="8082" without-steppers required></wa-number-input>
+          <wa-button type="submit" id="panel-connect" size="s" variant="brand">连接设备</wa-button>
+          <wa-button type="button" id="disconnect-button" size="s" variant="danger" appearance="outlined" hidden>断开设备</wa-button>
+        </form>
+        <div class="connection-feedback"><span id="device-status">设备状态未知</span><span>断线自动重连</span></div>
+        <div class="device-version">
+          <wa-button type="button" id="version-query" size="s" appearance="outlined" disabled>查询版本</wa-button>
+          <span id="version-status">版本未查询</span>
         </div>
-      </section>
-
-      <main class="workspace">
-        <section class="workspace-column workspace-column--ordinary" aria-label="普通信号与窄带控制">
-          <section class="surface ordinary-surface" aria-labelledby="legacy-title">
-            <div class="surface-heading">
-              <h2 id="legacy-title">普通信号控制</h2>
-            </div>
-            <div class="legacy-grid" id="legacy-grid"></div>
-            <div class="batch-actions" aria-label="普通信号批量操作">
-              <wa-button type="button" class="button button--quiet" appearance="plain" id="legacy-select-all">全选</wa-button>
-              <wa-button type="button" class="button button--quiet" appearance="plain" id="legacy-select-none">取消全选</wa-button>
-              <span class="action-divider" aria-hidden="true"></span>
-              <wa-button type="button" class="button button--success" variant="brand" appearance="filled" id="legacy-batch-open">开启选中</wa-button>
-              <wa-button type="button" class="button button--danger-quiet" variant="danger" appearance="outlined" id="legacy-batch-close">关闭选中</wa-button>
-              <wa-button type="button" class="button button--primary" variant="brand" appearance="filled" id="legacy-batch-frequency">批量设置频段</wa-button>
-            </div>
-          </section>
-
-          <section class="surface narrow-surface" aria-labelledby="narrow-title">
-            <div class="surface-heading">
-              <h2 id="narrow-title">窄带功放控制</h2>
-            </div>
-            <div class="narrow-list" id="narrow-list"></div>
-            <div class="batch-actions" aria-label="窄带功放批量操作">
-              <wa-button type="button" class="button button--success" variant="brand" appearance="filled" id="narrow-open-selected">打开选中</wa-button>
-              <wa-button type="button" class="button button--danger-quiet" variant="danger" appearance="outlined" id="narrow-close-selected">关闭选中</wa-button>
-              <wa-button type="button" class="button button--danger-quiet" variant="danger" appearance="outlined" id="narrow-all-off">全部关闭</wa-button>
-            </div>
-          </section>
-        </section>
-
-        <section class="workspace-column workspace-column--special" aria-label="特殊信号与设备监控">
-          <section class="surface special-surface" aria-labelledby="special-control-title">
-            <div class="surface-heading">
-              <h2 id="special-control-title">Signal05 / Signal06 输出控制</h2>
-            </div>
-            <div class="special-form">
-              <div class="field field--wide">
-                <wa-select id="special-source" label="信号源" size="s" value="0">
-                  <wa-option value="0" selected>自动选择（推荐）</wa-option>
-                  <wa-option value="5">Signal05 · 6000～8000 MHz · 功放4</wa-option>
-                  <wa-option value="6">Signal06 · 0～6000 MHz · 全局独占</wa-option>
-                </wa-select>
+        <p class="inline-error" id="connection-error" role="alert" hidden></p>
+      </aside>
+      <main class="app-main">
+        <section id="output-display" class="output-display"></section>
+        <form id="output-form" novalidate>
+          <div id="configuration">
+            <section class="choice-group">
+              <div class="setting-heading">
+                <h2 class="setting-title" id="wave-title">波形类型</h2>
+                <span>再次点击取消选择</span>
               </div>
-              <div class="field field--wide">
-                <wa-select id="special-mode" label="输出类型" size="s" value="49">
-                  <wa-option value="49" selected>单音</wa-option>
-                  <wa-option value="50">双音</wa-option>
-                  <wa-option value="51">GFSK</wa-option>
-                  <wa-option value="40">常规多频</wa-option>
-                </wa-select>
+              <div class="wave-group" id="waveform-group" role="group" aria-labelledby="wave-title">
+                <wa-button type="button" appearance="outlined" aria-pressed="false" value="49"><svg slot="start" aria-hidden="true" viewBox="0 0 56 28"><path d="M1 14C8 14 7 3 14 3S21 25 28 25S35 3 42 3S49 14 55 14"/></svg>单音</wa-button>
+                <wa-button type="button" appearance="outlined" aria-pressed="false" value="50"><svg slot="start" aria-hidden="true" viewBox="0 0 56 28"><path d="M1 14Q8 -5 14 14T28 14T42 14T55 14M1 14Q8 33 14 14T28 14T42 14T55 14"/></svg>双音</wa-button>
+                <wa-button type="button" appearance="outlined" aria-pressed="false" value="51"><svg slot="start" aria-hidden="true" viewBox="0 0 56 28"><path d="M1 14Q8 -7 15 14T29 14Q33 -7 37 14T44 14T51 14T56 14"/></svg>GFSK</wa-button>
+                <wa-button type="button" appearance="outlined" aria-pressed="false" value="40"><svg slot="start" aria-hidden="true" viewBox="0 0 56 28"><path d="M1 24H6V4H10V24H19V4H23V24H32V4H36V24H45V4H49V24H55"/></svg>梳状谱</wa-button>
+                <wa-button type="button" appearance="outlined" aria-pressed="true" value="52"><svg slot="start" aria-hidden="true" viewBox="0 0 56 28"><path d="M2 11v6M5.25 9v10M8.5 12v4M11.75 6v16M15 3v22M18.25 8v12M21.5 2v24M24.75 10v8M28 6v16M31.25 1v26M34.5 8v12M37.75 4v20M41 10v8M44.25 8v12M47.5 12v4M50.75 8v12M54 11v6"/></svg>噪声调频</wa-button>
               </div>
-              <div class="field" id="center-field">
-                <wa-number-input id="center-mhz" label="中心频率 · MHz" size="s" min="1" max="8000" step="1" value="4500" required></wa-number-input>
-              </div>
-              <div class="field" id="offset-field">
-                <wa-number-input id="offset-khz" label="频偏 · kHz" size="s" min="0" max="20000" step="1" value="1000" required></wa-number-input>
-              </div>
-              <div class="field field--wide is-hidden" id="frequencies-field">
-                <wa-input id="frequencies-text" label="多频频点 · MHz，以逗号分隔" size="s" value="4100, 4200" placeholder="例如：4100, 4200" spellcheck="false" required></wa-input>
-              </div>
-              <div class="field field--wide is-hidden" id="bandwidth-field">
-                <wa-number-input id="bandwidth" label="统一带宽" size="s" min="0" max="255" step="1" value="10" required></wa-number-input>
-              </div>
-              <div class="field field--wide is-hidden" id="bandwidths-field">
-                <wa-input id="bandwidths-text" label="各频点带宽 · 与频点一一对应" size="s" value="10, 10" placeholder="例如：10, 20" spellcheck="false" required></wa-input>
-              </div>
-              <div class="field field--wide">
-                <wa-number-input id="attenuation-db" label="衰减值 · dB" size="s" min="10" max="40" step="0.001" value="40.000" required></wa-number-input>
-              </div>
+            </section>
+            <div class="settings-layout">
+              <section class="band-section" aria-labelledby="band-title">
+                <div class="setting-heading">
+                  <h2 class="setting-title" id="band-title">频段设置</h2>
+                  <span id="band-hint"></span>
+                </div>
+                <div id="no-waveform" hidden>未选波形，可单独使用右侧窄带通道</div>
+                <div class="band-selection-row" role="group" id="band-group" aria-labelledby="band-title"></div>
+                <div id="noise-frequency-list" hidden></div>
+                <section class="setting-group" id="frequency-settings" aria-label="频点设置" hidden>
+                  <div class="source-output-settings" id="signal06-settings" hidden>
+                    <wa-number-input class="frequency-input" id="center-frequency-6" size="s" label="Signal06 中心频点（MHz）" step="1" required></wa-number-input>
+                    <div id="signal06-multi-fields" hidden></div>
+                  </div>
+                  <div class="source-output-settings" id="signal05-settings" hidden>
+                    <wa-number-input class="frequency-input" id="center-frequency-5" size="s" label="Signal05 中心频点（MHz）" step="1" required></wa-number-input>
+                    <div id="signal05-multi-fields" hidden></div>
+                  </div>
+                  <wa-number-input class="frequency-input" id="offset-khz" size="s" label="频偏（kHz）" min="0" max="20000" step="1" value="1000" required hidden></wa-number-input>
+                  <section class="comb-preview" id="comb-preview" aria-label="梳状谱预览" hidden></section>
+                </section>
+              </section>
+              <aside class="output-options">
+                <div class="duration-line">
+                  <div><h2 class="setting-title" id="duration-label">持续时间</h2><span>10～120 秒</span></div>
+                  <wa-number-input class="field--duration frequency-input" id="duration-seconds" aria-labelledby="duration-label" size="s" min="10" max="120" step="1" value="60" required></wa-number-input>
+                </div>
+                <section class="narrow-control" aria-labelledby="narrow-title">
+                  <div class="setting-heading">
+                    <h2 class="setting-title" id="narrow-title">窄带通道</h2>
+                    <span id="narrow-hint">勾选后优先开启</span>
+                  </div>
+                  <label class="narrow-row"><span><strong>PA1</strong><small>100–300 MHz</small></span><input role="switch" class="narrow-channel" type="checkbox" value="1" aria-label="PA1"></label>
+                  <label class="narrow-row"><span><strong>PA2</strong><small>2400–2500 · 5150–5250<br>5720–5860 MHz</small></span><input role="switch" class="narrow-channel" type="checkbox" value="2" aria-label="PA2"></label>
+                </section>
+              </aside>
             </div>
-
-            <p class="route-hint" id="route-hint" aria-live="polite">预计路由计算中…</p>
-
-            <div class="special-actions">
-              <wa-button type="button" class="button button--success" variant="brand" appearance="filled" id="special-start">启动输出</wa-button>
-              <wa-button type="button" class="button button--danger-quiet" variant="danger" appearance="outlined" id="special-stop">关闭当前输出</wa-button>
-              <wa-button type="button" class="button button--primary" variant="brand" appearance="filled" id="special-attenuation">设置衰减</wa-button>
-              <wa-button type="button" class="button" appearance="outlined" id="special-pa-status-query">查询功放状态</wa-button>
-            </div>
-            <div class="recovery-actions">
-              <wa-button type="button" class="button button--quiet" appearance="plain" id="special-stop-5">恢复关闭 Signal05</wa-button>
-              <wa-button type="button" class="button button--quiet" appearance="plain" id="special-stop-6">恢复关闭 Signal06</wa-button>
-            </div>
-
-            <div class="readout-stack">
-              <p class="readout" id="special-status" data-tone="neutral" aria-live="polite">当前输出：未启动</p>
-              <p class="readout" id="special-pa-status" data-tone="neutral" aria-live="polite">功放状态：未查询</p>
-            </div>
-          </section>
-
-          <section class="surface heartbeat-surface" aria-labelledby="heartbeat-title">
-            <div class="surface-heading">
-              <h2 id="heartbeat-title">心跳与设备在线监控</h2>
-            </div>
-            <div class="heartbeat-controls">
-              <wa-checkbox id="heartbeat-auto" class="check-label" checked>自动发送心跳</wa-checkbox>
-              <wa-number-input id="heartbeat-interval" label="间隔 · 秒" size="s" min="2" max="30" step="1" value="30" without-steppers required></wa-number-input>
-              <wa-button type="button" class="button button--primary" variant="brand" appearance="filled" id="heartbeat-send">立即发送心跳</wa-button>
-            </div>
-            <wa-checkbox id="heartbeat-log" class="check-label heartbeat-log-label">记录心跳详情</wa-checkbox>
-            <p class="subtle-status" id="heartbeat-status" aria-live="polite">未连接</p>
-          </section>
-
-          <section class="surface response-surface" aria-labelledby="response-title">
-            <div class="surface-heading"><h2 id="response-title">最近设备应答</h2></div>
-            <p class="response-text" id="last-response" aria-live="polite">暂无应答</p>
-          </section>
-        </section>
-      </main>
-
-      <wa-details class="log-surface" id="log-details" summary="排查用通信日志" appearance="plain">
-        <div class="log-content">
-          <div class="log-actions">
-            <wa-button type="button" class="button button--quiet" appearance="plain" id="log-save">保存日志</wa-button>
-            <wa-button type="button" class="button button--quiet" appearance="plain" id="log-clear">清空日志</wa-button>
           </div>
-          <div class="log-scroll" id="log-scroll"><ol class="log-list" id="log-list"></ol></div>
-        </div>
-      </wa-details>
-
-      <footer class="app-footer"><span id="status-message" aria-live="polite">就绪</span></footer>
+          <footer class="output-footer">
+            <div class="output-feedback">
+              <div class="selection" id="selection"></div>
+              <div class="comb-feedback">
+                <wa-button id="tidy-comb" class="comb-tidy" type="button" size="s" variant="brand" appearance="outlined" aria-describedby="action-hint" hidden>一键整理</wa-button>
+                <span id="action-hint" class="action-hint" hidden></span>
+                <span id="output-status" role="status" hidden></span>
+                <p id="output-error" role="alert" hidden></p>
+              </div>
+            </div>
+            <div id="lock-notice" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/></svg>配置已锁定</div>
+            <wa-button id="start-output" type="button" variant="brand" disabled><wa-icon slot="start" src="./assets/icons/play.svg" aria-hidden="true"></wa-icon><span>启动输出</span></wa-button>
+          </footer>
+        </form>
+      </main>
     </div>
-    <wa-dialog class="error-dialog" id="error-dialog" label="参数或操作错误">
-      <p id="error-dialog-message"></p>
-      <wa-button slot="footer" class="button button--primary" variant="brand" appearance="filled" type="button" id="error-dialog-close">确定</wa-button>
-    </wa-dialog>
   </body>
 </html>

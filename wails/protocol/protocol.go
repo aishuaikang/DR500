@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,8 @@ const (
 	FrameFixed                   = 0x15
 	FrameEnd                     = 0x7F
 	MaxParamLen                  = 248
+	MinNoiseBandwidthMHz         = 50
+	MaxCombPoints                = 5
 	Signal05UpconverterOffsetMHz = 5000
 )
 
@@ -33,11 +36,11 @@ var AckText = map[byte]string{
 
 var FunctionText = map[byte]string{
 	0x0A: "心跳",
+	0x0B: "设备版本查询",
 	0x0D: "关闭输出",
 	0x13: "状态查询",
 	0x21: "普通信号链路控制",
 	0x24: "旧信号源衰减",
-	0x28: "频率设置/常规多频",
 	0x2C: "窄带功放控制",
 	0x31: "单音",
 	0x32: "双音",
@@ -52,10 +55,24 @@ type Band struct {
 }
 
 var LegacyBands = map[int]Band{
-	1: {1, 999, "0–1 GHz"},
+	1: {300, 999, "300–999 MHz"},
 	2: {1000, 1999, "1–2 GHz"},
 	3: {2000, 3999, "2–4 GHz"},
-	4: {4000, 6000, "4–6 GHz"},
+	4: {4000, 8000, "4–8 GHz"},
+}
+
+type SourceBand struct {
+	Source  int `json:"source"`
+	LowMHz  int `json:"lowMHz"`
+	HighMHz int `json:"highMHz"`
+}
+
+// SpecialBands is ordered by the four Signal06 routes, then Signal05.
+func SpecialBands() [5]SourceBand {
+	return [5]SourceBand{
+		{6, 300, 999}, {6, 1000, 1999}, {6, 2000, 3999}, {6, 4000, 5999},
+		{5, 6000, 8000},
+	}
 }
 
 type Frame struct {
@@ -73,15 +90,50 @@ func (frame Frame) AckDescription() string {
 	return fmt.Sprintf("未知状态 0x%02X", frame.Ack)
 }
 
-func (frame Frame) FunctionDescription() string {
-	if description, ok := FunctionText[frame.Function]; ok {
+// 0x28 is shared by two device families. A five-byte reply can only be
+// distinguished from a batch result using the outstanding query.
+func FunctionName(address, function byte, query bool) string {
+	if function == 0x28 {
+		switch address {
+		case 5, 6:
+			return "梳状谱"
+		case 1, 2, 3, 4, 0xFF:
+			if query {
+				return "噪声调频频段查询"
+			}
+			return "噪声调频频段设置"
+		}
+	}
+	if description, ok := FunctionText[function]; ok {
 		return description
 	}
-	return fmt.Sprintf("功能 0x%02X", frame.Function)
+	return fmt.Sprintf("功能 0x%02X", function)
+}
+
+func (frame Frame) FunctionDescription() string {
+	return FunctionName(frame.Address, frame.Function, false)
 }
 
 func (frame Frame) Hex() string {
 	return Hex(frame.Raw)
+}
+
+// 串口服务器可能回显请求，只有空载荷的成功应答才表示设备在线。
+func (frame Frame) IsHeartbeatReply() bool {
+	return frame.Address == 0 && frame.Function == 0x0A && frame.Ack == 0 && len(frame.Params) == 0
+}
+
+func (frame Frame) DeviceVersion() (string, error) {
+	if frame.Address != 0 || frame.Function != 0x0B {
+		return "", fmt.Errorf("不是设备版本应答")
+	}
+	if frame.Ack != 0 {
+		return "", fmt.Errorf("%s", frame.AckDescription())
+	}
+	if len(frame.Params) != 2 {
+		return "", fmt.Errorf("设备版本应答必须为2字节")
+	}
+	return fmt.Sprintf("%d.%d", frame.Params[0], frame.Params[1]), nil
 }
 
 func Hex(data []byte) string {
@@ -305,6 +357,9 @@ func LegacyFrequencyPayload(entries []LegacyFrequencyEntry) ([]byte, error) {
 		if entry.StartMHz < band.LowMHz || entry.StartMHz > entry.StopMHz || entry.StopMHz > band.HighMHz {
 			return nil, fmt.Errorf("Signal%02d频率必须在%d～%dMHz内，且起始频率不能大于截止频率", entry.Address, band.LowMHz, band.HighMHz)
 		}
+		if width := entry.StopMHz - entry.StartMHz; width < MinNoiseBandwidthMHz {
+			return nil, fmt.Errorf("Signal%02d 噪声调频带宽至少 %d MHz，当前为 %d MHz", entry.Address, MinNoiseBandwidthMHz, width)
+		}
 		seen[entry.Address] = true
 		data = append(data, byte(entry.Address), byte(entry.StartMHz>>8), byte(entry.StartMHz), byte(entry.StopMHz>>8), byte(entry.StopMHz))
 	}
@@ -344,18 +399,12 @@ func NarrowbandPayload(entries []NarrowbandEntry) ([]byte, error) {
 }
 
 func Signal6PAForFrequency(frequencyMHz int) (int, error) {
-	switch {
-	case frequencyMHz > 0 && frequencyMHz < 1000:
-		return 1, nil
-	case frequencyMHz >= 1000 && frequencyMHz < 2000:
-		return 2, nil
-	case frequencyMHz >= 2000 && frequencyMHz < 4000:
-		return 3, nil
-	case frequencyMHz >= 4000 && frequencyMHz < 6000:
-		return 4, nil
-	default:
-		return 0, fmt.Errorf("Signal06频率必须满足0 < f < 6000MHz")
+	for index, band := range SpecialBands() {
+		if band.Source == 6 && frequencyMHz >= band.LowMHz && frequencyMHz <= band.HighMHz {
+			return index + 1, nil
+		}
 	}
+	return 0, fmt.Errorf("Signal06频率必须满足300～5999MHz")
 }
 
 func ValidateExternalFrequencies(source int, frequenciesMHz []int) error {
@@ -416,7 +465,7 @@ func ChooseExternalSource(frequenciesMHz []int, preferred int) (int, error) {
 	allSignal06 := true
 	for _, frequency := range frequenciesMHz {
 		allSignal05 = allSignal05 && frequency >= 6000 && frequency <= 8000
-		allSignal06 = allSignal06 && frequency > 0 && frequency < 6000
+		allSignal06 = allSignal06 && frequency >= 300 && frequency < 6000
 	}
 	if allSignal05 {
 		return 5, nil
@@ -425,6 +474,37 @@ func ChooseExternalSource(frequenciesMHz []int, preferred int) (int, error) {
 		return 6, ValidateExternalFrequencies(6, frequenciesMHz)
 	}
 	return 0, fmt.Errorf("自动选择时频点不能跨越Signal05/Signal06的6000MHz边界")
+}
+
+func validateCombBandwidths(bandwidths []int) error {
+	// Each unit represents 2.5 MHz, so 20 and 40 MHz use values 8 and 16.
+	if !slices.Contains(bandwidths, 8) && !slices.Contains(bandwidths, 16) {
+		return nil
+	}
+	for _, value := range bandwidths {
+		if value != bandwidths[0] {
+			return fmt.Errorf("梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致")
+		}
+	}
+	return nil
+}
+
+func validateCombRanges(frequenciesMHz, bandwidths []int) error {
+	// Use half-MHz units for center ± bandwidth. Each bandwidth step is 2.5 MHz.
+	bounds := func(i int) (int, int) {
+		center, width := 2*frequenciesMHz[i], 5*bandwidths[i]
+		return center - width, center + width
+	}
+	for i := range frequenciesMHz {
+		low, high := bounds(i)
+		for j := i + 1; j < len(frequenciesMHz); j++ {
+			otherLow, otherHigh := bounds(j)
+			if max(low, otherLow) < min(high, otherHigh) {
+				return fmt.Errorf("梳状谱第 %d、%d 行频点范围重叠", i+1, j+1)
+			}
+		}
+	}
+	return nil
 }
 
 // ExternalMultifrequencyPayload accepts one bandwidth value per frequency.
@@ -437,11 +517,14 @@ func ExternalMultifrequencyPayloadWithDuration(frequenciesMHz, bandwidths []int,
 	if err != nil {
 		return nil, err
 	}
-	if len(frequenciesMHz) < 1 || len(frequenciesMHz) > 81 {
-		return nil, fmt.Errorf("常规多频的频点数量必须为1～81")
+	if len(frequenciesMHz) < 1 || len(frequenciesMHz) > MaxCombPoints {
+		return nil, fmt.Errorf("梳状谱频点数量必须为1～%d", MaxCombPoints)
 	}
 	if len(bandwidths) != len(frequenciesMHz) {
 		return nil, fmt.Errorf("每个频点必须有对应带宽")
+	}
+	if err := validateCombBandwidths(bandwidths); err != nil {
+		return nil, err
 	}
 	data := []byte{0x01, duration, byte(len(frequenciesMHz))}
 	for index, frequency := range frequenciesMHz {
@@ -456,8 +539,11 @@ func ExternalMultifrequencyPayloadWithDuration(frequenciesMHz, bandwidths []int,
 		data = append(data, encoded...)
 		data = append(data, bandwidth)
 	}
+	if err := validateCombRanges(frequenciesMHz, bandwidths); err != nil {
+		return nil, err
+	}
 	if len(data) > MaxParamLen {
-		return nil, fmt.Errorf("常规多频参数过长")
+		return nil, fmt.Errorf("梳状谱参数过长")
 	}
 	return data, nil
 }
@@ -527,6 +613,9 @@ func ParseFrequencyList(text string) ([]int, error) {
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("请输入至少一个频点")
 	}
+	if len(parts) > MaxCombPoints {
+		return nil, fmt.Errorf("梳状谱最多 %d 个频点", MaxCombPoints)
+	}
 	frequencies := make([]int, len(parts))
 	for index, part := range parts {
 		value, err := strconv.Atoi(part)
@@ -555,6 +644,9 @@ func ParseBandwidthList(text string, expectedCount int) ([]int, error) {
 		if value < 0 || value > 255 {
 			return nil, fmt.Errorf("每个带宽协议值必须在0～255之间")
 		}
+	}
+	if err := validateCombBandwidths(bandwidths); err != nil {
+		return nil, err
 	}
 	return bandwidths, nil
 }

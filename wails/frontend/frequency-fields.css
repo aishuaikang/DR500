@@ -1,0 +1,104 @@
+.frequency-input::part(form-control-label),
+.point-head,
+.noise-head {
+  color: var(--wa-form-control-label-color);
+  font-weight: 500;
+  font-size: var(--wa-font-size-s);
+}
+.frequency-input::part(stepper) { inline-size: var(--wa-space-l); }
+.frequency-input::part(start), .frequency-input::part(end) { display: none; }
+.frequency-input::part(input) { width: 100%; min-width: 0; padding-inline: var(--wa-space-2xs); }
+.point-editor .point-frequency::part(input) { padding-inline: 0; }
+.frequency-input[aria-invalid="true"]::part(number-input) { border-color: var(--wa-color-danger-border-loud); }
+.frequency-input[aria-invalid="true"]::part(hint),
+.paste-error { color: var(--wa-color-danger-on-quiet); font-size: var(--wa-font-size-xs); }
+
+.point-editor {
+  --point-columns: var(--wa-space-l) minmax(0, 1.25fr) minmax(0, 1fr) var(--wa-space-xl);
+  --wa-form-control-height: var(--wa-space-xl);
+  min-width: 0;
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-m);
+  background: var(--wa-color-surface-default);
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.point-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--wa-space-xs);
+  padding: var(--wa-space-2xs) var(--wa-space-xs) var(--wa-space-2xs) var(--wa-space-s);
+  background: var(--wa-color-surface-lowered);
+  border-radius: inherit;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-bottom: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+}
+.point-title { font-size: var(--wa-font-size-s); margin: 0; font-weight: 600; }
+.point-range, .point-count, .point-index {
+  color: var(--wa-color-text-quiet);
+  font-size: var(--wa-font-size-xs);
+  white-space: nowrap;
+}
+.point-count { margin-inline-start: auto; }
+.point-add::part(button), .point-remove::part(button) { padding-inline: var(--wa-space-2xs); }
+.point-editor .point-add::part(button) {
+  font-size: var(--wa-font-size-xs);
+  color: var(--wa-color-brand-on-quiet);
+}
+.point-add wa-icon { font-size: var(--wa-font-size-s); margin-inline-end: var(--wa-space-2xs); }
+.point-remove:state(disabled) { visibility: hidden; }
+.point-remove::part(button) { color: var(--wa-color-text-quiet); }
+.point-remove:not(:state(disabled)):hover::part(button) {
+  color: var(--wa-color-danger-on-quiet);
+  background: var(--wa-color-danger-fill-quiet);
+}
+.width-column.is-synced { color: var(--wa-color-brand-on-quiet); font-weight: 600; }
+.point-editor wa-select::part(combobox) { padding-inline: var(--wa-space-l); }
+.point-editor wa-select::part(expand-icon) {
+  position: absolute;
+  inset-inline-end: var(--wa-space-xs);
+  margin: 0;
+}
+.point-editor wa-select::part(display-input) { text-align: center; font-variant-numeric: tabular-nums; }
+.point-bandwidth::part(listbox) { min-inline-size: max-content; text-align: start; }
+.point-head, .point-row {
+  display: grid;
+  grid-template-columns: var(--point-columns);
+  gap: var(--wa-space-xs);
+  align-items: start;
+  text-align: center;
+}
+.point-head {
+  font-size: var(--wa-font-size-xs);
+  color: var(--wa-color-text-quiet);
+  padding: var(--wa-space-xs) var(--wa-space-xs) 0;
+}
+.point-list { padding: var(--wa-space-2xs) var(--wa-space-xs) var(--wa-space-s); }
+.point-row + .point-row { margin-block-start: var(--wa-space-2xs); }
+.point-index { line-height: var(--wa-form-control-height); }
+.paste-error:not([hidden]) + .point-range { display: none; }
+@media (max-height: 960px) {
+  .point-editor { --wa-form-control-height: calc(var(--wa-space-xl) - var(--wa-space-2xs)); }
+  .point-toolbar { padding-block: 0; }
+  .point-head { padding-block-start: var(--wa-space-2xs); }
+  .point-list { padding-block-end: var(--wa-space-2xs); }
+}
+@container (max-width: 24em) {
+  .point-toolbar { padding-inline: var(--wa-space-xs); gap: var(--wa-space-2xs); }
+  .point-head, .point-row {
+    grid-template-columns: var(--wa-space-m) minmax(0, 1.2fr) minmax(0, 1fr) var(--wa-space-l);
+    gap: var(--wa-space-2xs);
+  }
+  .point-remove::part(button) { padding: 0; }
+  .point-frequency::part(stepper) { inline-size: calc(var(--wa-space-m) + var(--wa-space-2xs)); }
+}
+.setting-group--comb .point-frequency::part(hint),
+.point-row .frequency-input::part(form-control-label),
+.noise-frequency-row .frequency-input::part(form-control-label) {
+  position: absolute;
+  inline-size: var(--wa-border-width-s);
+  block-size: var(--wa-border-width-s);
+  overflow: hidden;
+  clip-path: inset(50%);
+}

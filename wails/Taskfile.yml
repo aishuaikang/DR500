@@ -18,18 +18,20 @@ tasks:
       - '"./{{.BINARY}}"'
 
   package:
+    env:
+      DR500_TARGET_ARCH: '{{.TARGET_ARCH}}'
     cmds:
       - task: build
-      - cmd: mkdir -p bin/DR500.app/Contents/MacOS bin/DR500.app/Contents/Resources
+      - cmd: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File build/windows/package.ps1
+        platforms: [windows]
+        if: '{{eq .TARGET_OS "windows"}}'
+      - cmd: mkdir -p bin/DR500.app/Contents/MacOS
         platforms: [darwin]
         if: '{{eq .TARGET_OS "darwin"}}'
       - cmd: cp "{{.BINARY}}" bin/DR500.app/Contents/MacOS/DR500
         platforms: [darwin]
         if: '{{eq .TARGET_OS "darwin"}}'
       - cmd: cp build/Info.plist bin/DR500.app/Contents/Info.plist
-        platforms: [darwin]
-        if: '{{eq .TARGET_OS "darwin"}}'
-      - cmd: cp build/icon.icns bin/DR500.app/Contents/Resources/icon.icns
         platforms: [darwin]
         if: '{{eq .TARGET_OS "darwin"}}'
       - cmd: codesign --force --sign - bin/DR500.app

@@ -58,6 +58,34 @@ func writeDeviceFrame(t *testing.T, conn net.Conn, address, function int, params
 	}
 }
 
+func TestOutputDurationLimits(t *testing.T) {
+	for _, seconds := range []int{-1, 0, 1, 9, 10, 60, 120, 121, 255, 256} {
+		t.Run(strconv.Itoa(seconds), func(t *testing.T) {
+			c, device := localController(t)
+			for _, start := range []func() error{
+				func() error { return c.StartNoiseFM([]int{1}, seconds) },
+				func() error { return c.SetOutputNarrowband([]int{1}, seconds) },
+				func() error {
+					return c.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, CenterMHz: 4500, DurationSeconds: seconds})
+				},
+			} {
+				err := start()
+				if seconds < 10 || seconds > 120 {
+					if err == nil || !strings.Contains(err.Error(), "10～120") {
+						t.Fatalf("未拒绝越界持续时间 %d 秒：%v", seconds, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				readDeviceFrame(t, device)
+			}
+			expectOutputQuiet(t, device, 30*time.Millisecond)
+		})
+	}
+}
+
 func TestControllerAgainstDeviceSocket(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -106,7 +134,7 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 	}
 	writeDeviceFrame(t, device, 1, 0x21, []byte{0, 1, 0})
 	waitForState(t, controller, func(state Snapshot) bool {
-		return state.Legacy[0].Status == "链路控制：成功" && state.Legacy[0].Tone == "success"
+		return state.Legacy[0].Status == "已开启" && state.Legacy[0].Tone == "success"
 	})
 
 	if err := controller.LegacyFrequencyQuery(1); err != nil {
@@ -128,11 +156,11 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 	if command.Address != 0xFF || command.Function != 0x21 || protocol.Hex(command.Params) != "02 01 00 03 00" {
 		t.Fatalf("批量链路控制报文错误: %s", command.Hex())
 	}
-	if err := controller.BatchLegacyFrequency([]LegacyFrequencyInput{{Address: 1, StartMHz: 900, StopMHz: 950}, {Address: 3, StartMHz: 2400, StopMHz: 2440}}); err != nil {
+	if err := controller.BatchLegacyFrequency([]LegacyFrequencyInput{{Address: 1, StartMHz: 750, StopMHz: 950}, {Address: 3, StartMHz: 2400, StopMHz: 2600}}); err != nil {
 		t.Fatal(err)
 	}
 	command = readDeviceFrame(t, device)
-	if command.Address != 0xFF || command.Function != 0x28 || protocol.Hex(command.Params) != "01 01 03 84 03 B6 03 09 60 09 88" {
+	if command.Address != 0xFF || command.Function != 0x28 || protocol.Hex(command.Params) != "01 01 02 EE 03 B6 03 09 60 0A 28" {
 		t.Fatalf("批量频段设置报文错误: %s", command.Hex())
 	}
 
@@ -148,7 +176,7 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 		return state.Narrow[0].Status == "打开" && state.Narrow[1].Status == "关闭"
 	})
 	if err := controller.StartSpecial(SpecialRequest{
-		Source: 5, Mode: 0x28, FrequenciesText: "6500, 7000", BandwidthsText: "10, 20",
+		Source: 5, Mode: 0x28, FrequenciesText: "6500, 7000", BandwidthsText: "10, 20", DurationSeconds: 60,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +185,7 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 		t.Fatalf("Signal05 多频报文错误: %s", command.Hex())
 	}
 	if err := controller.StartSpecial(SpecialRequest{
-		Source: 6, Mode: 0x28, FrequenciesText: "4100, 4200", Bandwidth: 10,
+		Source: 6, Mode: 0x28, FrequenciesText: "4100, 4200", Bandwidth: 10, DurationSeconds: 60,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +199,7 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	command = readDeviceFrame(t, device)
-	if command.Address != 5 || command.Function != 0x31 || protocol.Hex(command.Params) != "3C 05 DC 03 E8" {
+	if command.Address != 5 || command.Function != 0x31 || protocol.Hex(command.Params) != "00 05 DC 00 00" {
 		t.Fatalf("Signal05 单音报文错误: %s", command.Hex())
 	}
 	writeDeviceFrame(t, device, 5, 0x31, nil)
@@ -217,6 +245,224 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 	controller.ClearLog()
 	if len(controller.GetState().Logs) != 0 {
 		t.Fatal("清空日志后仍有条目")
+	}
+}
+
+func TestToneOffsetByMode(t *testing.T) {
+	controller, device := localController(t)
+	for _, tc := range []struct {
+		mode       int
+		wantParams string
+		wantLog    string
+	}{
+		{0x32, "00 11 94 03 E8", "双音 中心=4500MHz 频偏=1000kHz"},
+		{0x31, "00 11 94 00 00", "单音 中心=4500MHz 频偏=0kHz"},
+	} {
+		request := SpecialRequest{Source: 6, Mode: tc.mode, CenterMHz: 4500, OffsetKHz: 1000, DurationSeconds: 60}
+		if err := controller.StartSpecial(request); err != nil {
+			t.Fatal(err)
+		}
+		frame := readDeviceFrame(t, device)
+		if int(frame.Function) != tc.mode || protocol.Hex(frame.Params) != tc.wantParams {
+			t.Fatalf("频偏与波形不符：%s", frame.Hex())
+		}
+		logs := controller.GetState().Logs
+		if len(logs) == 0 || !strings.Contains(logs[len(logs)-1].Message, tc.wantLog) {
+			t.Fatalf("日志未记录实际频偏，期望 %q，得到 %+v", tc.wantLog, logs)
+		}
+	}
+}
+
+func TestSignal05AndSignal06CanRunTogetherAndStopIndependently(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	controller := NewController()
+	defer controller.Disconnect()
+	if err := controller.Connect("127.0.0.1", listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	device, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+
+	for _, request := range []SpecialRequest{
+		{Source: 6, Mode: 0x31, DurationSeconds: 60, CenterMHz: 4500, OffsetKHz: 1000},
+		{Source: 5, Mode: 0x31, DurationSeconds: 60, CenterMHz: 6500, OffsetKHz: 1000},
+	} {
+		if err := controller.StartSpecial(request); err != nil {
+			t.Fatal(err)
+		}
+		frame := readDeviceFrame(t, device)
+		if int(frame.Address) != request.Source || frame.Function != 0x31 {
+			t.Fatalf("特殊信号命令地址错误：%s", frame.Hex())
+		}
+	}
+
+	for _, source := range []int{6, 5} {
+		writeDeviceFrame(t, device, source, 0x31, nil)
+		query := readDeviceFrame(t, device)
+		if int(query.Address) != source || query.Function != 0x13 {
+			t.Fatalf("Signal%02d 启动后未查询功放状态：%s", source, query.Hex())
+		}
+	}
+	state := waitForState(t, controller, func(state Snapshot) bool { return len(state.Special.ActiveOutputs) == 2 })
+	if state.Special.ActiveSource != 5 || !strings.Contains(state.Special.Status, "Signal06") || !strings.Contains(state.Special.Status, "Signal05") {
+		t.Fatalf("两路活动状态未同时保留：%+v", state.Special)
+	}
+
+	if err := controller.StopSpecial(6); err != nil {
+		t.Fatal(err)
+	}
+	closeSignal06 := readDeviceFrame(t, device)
+	if closeSignal06.Address != 6 || closeSignal06.Function != 0x0D {
+		t.Fatalf("Signal06 关闭命令错误：%s", closeSignal06.Hex())
+	}
+	writeDeviceFrame(t, device, 6, 0x0D, nil)
+	state = waitForState(t, controller, func(state Snapshot) bool {
+		return len(state.Special.ActiveOutputs) == 1 && state.Special.ActiveOutputs[0].Source == 5 && state.Special.ActiveSource == 5
+	})
+	if !strings.Contains(state.Special.Status, "Signal05") {
+		t.Fatalf("关闭 Signal06 后 Signal05 状态丢失：%+v", state.Special)
+	}
+
+	if err := controller.StopSpecial(5); err != nil {
+		t.Fatal(err)
+	}
+	closeSignal05 := readDeviceFrame(t, device)
+	if closeSignal05.Address != 5 || closeSignal05.Function != 0x0D {
+		t.Fatalf("Signal05 关闭命令错误：%s", closeSignal05.Hex())
+	}
+	writeDeviceFrame(t, device, 5, 0x0D, nil)
+	waitForState(t, controller, func(state Snapshot) bool {
+		return len(state.Special.ActiveOutputs) == 0 && state.Special.ActiveSource == 0
+	})
+}
+
+func TestNoiseFMMultiSelectionTracksChannels(t *testing.T) {
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	controller := NewController()
+	defer controller.Disconnect()
+	if err := controller.Connect("127.0.0.1", listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	device, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readDeviceFrame(t, device)
+	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
+
+	entries := []LegacyFrequencyInput{{Address: 1, StartMHz: 750, StopMHz: 800}, {Address: 4, StartMHz: 7000, StopMHz: 7201}}
+	if err := controller.LegacyFrequency(1, 750, 799); err == nil || !strings.Contains(err.Error(), "带宽至少 50 MHz") {
+		t.Fatalf("单路不足 50 MHz 时应拒绝设置: %v", err)
+	}
+	for _, stop := range []int{7049, 8001} {
+		if err := controller.BatchLegacyFrequency([]LegacyFrequencyInput{entries[0], {Address: 4, StartMHz: 7000, StopMHz: stop}}); err == nil || !strings.Contains(err.Error(), "Signal04") {
+			t.Fatalf("多路中 Signal04 频段 7000～%d MHz 无效时应拒绝整批: %v", stop, err)
+		}
+	}
+	if err := controller.BatchLegacyFrequency(entries); err != nil {
+		t.Fatal(err)
+	}
+	frame := readDeviceFrame(t, device)
+	if frame.Address != 0xFF || frame.Function != 0x28 || protocol.Hex(frame.Params) != "01 01 02 EE 03 20 04 1B 58 1C 21" {
+		t.Fatalf("多选频段设置报文错误: %s", frame.Hex())
+	}
+	if controller.GetState().Legacy[0].Status != "频段设置：等待应答" {
+		t.Fatal("频段设置报文发送后应等待设备确认")
+	}
+	writeDeviceFrame(t, device, 0xFF, 0x28, []byte{0, 1, 0, 4, 0})
+	waitForState(t, controller, func(state Snapshot) bool {
+		return state.Legacy[0].Status == "频段设置：成功" && state.Legacy[3].Status == "频段设置：成功"
+	})
+	if err := controller.BatchLegacyEnable([]int{1, 4}, true); err != nil {
+		t.Fatal(err)
+	}
+	frame = readDeviceFrame(t, device)
+	if frame.Address != 0xFF || frame.Function != 0x21 || protocol.Hex(frame.Params) != "02 01 01 04 01" {
+		t.Fatalf("多选频段开启报文错误: %s", frame.Hex())
+	}
+	state := controller.GetState()
+	if !state.Legacy[0].Enabled || !state.Legacy[3].Enabled || state.Legacy[0].EnableConfirmed || state.Legacy[3].EnableConfirmed {
+		t.Fatalf("开启命令已发送时应保留待确认通道: %+v %+v", state.Legacy[0], state.Legacy[3])
+	}
+	writeDeviceFrame(t, device, 0xFF, 0x21, []byte{0, 1, 0})
+	waitForState(t, controller, func(state Snapshot) bool {
+		return state.Legacy[0].EnableConfirmed && !state.Legacy[3].EnableConfirmed
+	})
+	writeDeviceFrame(t, device, 4, 0x21, []byte{0, 4, 0})
+	waitForState(t, controller, func(state Snapshot) bool {
+		return state.Legacy[0].EnableConfirmed && state.Legacy[3].EnableConfirmed
+	})
+
+	if err := controller.BatchLegacyEnable([]int{1}, false); err != nil {
+		t.Fatal(err)
+	}
+	frame = readDeviceFrame(t, device)
+	if frame.Address != 1 || protocol.Hex(frame.Params) != "02 01 00" {
+		t.Fatalf("取消前一频段的报文错误: %s", frame.Hex())
+	}
+	if !controller.GetState().Legacy[0].Enabled {
+		t.Fatal("关闭应答前应继续把此前通道视为可能开启")
+	}
+	writeDeviceFrame(t, device, 1, 0x21, []byte{0, 1, 0})
+	waitForState(t, controller, func(state Snapshot) bool {
+		return !state.Legacy[0].Enabled && state.Legacy[3].Enabled
+	})
+
+	if err := controller.BatchLegacyEnable([]int{4}, false); err != nil {
+		t.Fatal(err)
+	}
+	frame = readDeviceFrame(t, device)
+	if frame.Address != 4 || protocol.Hex(frame.Params) != "02 04 00" {
+		t.Fatalf("关闭剩余频段的报文错误: %s", frame.Hex())
+	}
+	writeDeviceFrame(t, device, 4, 0x21, []byte{0, 4, 1})
+	waitForState(t, controller, func(state Snapshot) bool {
+		return state.Legacy[3].Enabled && state.Legacy[3].Tone == "error"
+	})
+	if err := controller.BatchLegacyEnable([]int{4}, false); err != nil {
+		t.Fatal(err)
+	}
+	readDeviceFrame(t, device)
+	writeDeviceFrame(t, device, 4, 0x21, []byte{0, 4, 0})
+	waitForState(t, controller, func(state Snapshot) bool {
+		return !state.Legacy[0].Enabled && !state.Legacy[3].Enabled && state.Legacy[3].EnableConfirmed
+	})
+}
+
+func TestLogRevisionOnRolloverAndClear(t *testing.T) {
+	controller := NewController()
+	controller.logLocked("INFO", "first")
+	for i := 1; i < maxLogEntries; i++ {
+		controller.logLocked("INFO", "repeat")
+	}
+	full := controller.GetState()
+	controller.logLocked("INFO", "repeat")
+	next := controller.GetState()
+	if len(next.Logs) != maxLogEntries || next.Logs[0].Message != "repeat" || full.Logs[0].Message != "first" {
+		t.Fatal("日志满时应仅淘汰最早的记录，且不影响已有快照")
+	}
+	if next.LogRevision <= full.LogRevision {
+		t.Fatal("日志满后追加相同内容也应更新日志版本号")
+	}
+	controller.ClearLog()
+	cleared := controller.GetState()
+	if len(cleared.Logs) != 0 || cleared.LogRevision <= next.LogRevision {
+		t.Fatal("清空日志后应更新日志版本号")
 	}
 }
 
@@ -328,7 +574,10 @@ func TestAutoReconnectAfterDialFailureAndConnectionDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 读到首帧时，发送协程可能还没发布新连接的日志和版本号。
+	controller.commandMu.Lock()
 	before := controller.GetState()
+	controller.commandMu.Unlock()
 	controller.onFrame(oldSession, staleFrame)
 	after := controller.GetState()
 	if after.Revision != before.Revision || after.Legacy[0].Status != before.Legacy[0].Status {
@@ -391,7 +640,8 @@ func TestMissingInitialHeartbeatReconnects(t *testing.T) {
 	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
 	controller.mu.Lock()
 	session := controller.active
-	session.connectedAt = time.Now().Add(-time.Minute)
+	// 默认超时阈值为 60 秒，测试需要明确越过边界，不依赖时钟精度。
+	session.connectedAt = time.Now().Add(-61 * time.Second)
 	controller.mu.Unlock()
 	controller.refreshHeartbeatAge(session)
 	state := controller.GetState()
@@ -423,15 +673,26 @@ func TestDisabledAutoHeartbeatDoesNotReconnectOnOldAck(t *testing.T) {
 	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
 	controller.mu.Lock()
 	session := controller.active
-	controller.lastHeartbeatAck = time.Now().Add(-time.Minute)
+	controller.lastHeartbeatAck = time.Now().Add(-61 * time.Second)
 	controller.mu.Unlock()
 	controller.refreshHeartbeatAge(session)
 	if phase := controller.GetState().Connection.Phase; phase != "connected" {
 		t.Fatalf("关闭自动心跳后不应因旧应答重连: %s", phase)
 	}
+	controller.mu.Lock()
+	session.connectedAt = time.Now().Add(-2 * time.Minute)
+	controller.mu.Unlock()
+	if err := controller.SetHeartbeat(HeartbeatSettings{Auto: true, IntervalSeconds: 2}); err != nil {
+		t.Fatal(err)
+	}
+	controller.refreshHeartbeatAge(session)
+	if phase := controller.GetState().Connection.Phase; phase != "connected" {
+		t.Fatalf("重新启用心跳时应允许等待新应答: %s", phase)
+	}
 }
 
-func TestTimedOutputStatusExpires(t *testing.T) {
+func TestTimedOutputWaitsForStopAck(t *testing.T) {
+	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -449,11 +710,11 @@ func TestTimedOutputStatusExpires(t *testing.T) {
 	defer device.Close()
 	readDeviceFrame(t, device)
 	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
-	if err := controller.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, DurationSeconds: 1, CenterMHz: 4500}); err != nil {
+	if err := controller.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, DurationSeconds: 10, CenterMHz: 4500}); err != nil {
 		t.Fatal(err)
 	}
 	command := readDeviceFrame(t, device)
-	if command.Address != 6 || command.Function != 0x33 || protocol.Hex(command.Params) != "01 11 94" {
+	if command.Address != 6 || command.Function != 0x33 || protocol.Hex(command.Params) != "00 11 94" {
 		t.Fatalf("定时输出报文错误: %s", command.Hex())
 	}
 	writeDeviceFrame(t, device, 6, 0x33, nil)
@@ -461,12 +722,19 @@ func TestTimedOutputStatusExpires(t *testing.T) {
 	if query.Address != 6 || query.Function != 0x13 {
 		t.Fatalf("启动后应自动查询功放: %s", query.Hex())
 	}
-	state := waitForState(t, controller, func(state Snapshot) bool {
-		return strings.Contains(state.Special.Status, "设定的1秒已到")
-	})
-	if state.Special.ActiveSource != 0 || state.Special.ActivePA != 0 || state.Special.LastSource != 6 {
-		t.Fatalf("输出到时后链路状态错误: %+v", state.Special)
+	expectOutputQuiet(t, device, 9*time.Second)
+	stop := readDeviceFrame(t, device)
+	if stop.Address != 6 || stop.Function != 0x0D || protocol.Hex(stop.Params) != "01 00" {
+		t.Fatalf("本机定时到期未发送关闭: %s", stop.Hex())
 	}
+	state := waitForState(t, controller, func(state Snapshot) bool { return strings.Contains(state.Special.Status, "等待关闭应答") })
+	if state.Special.ActiveSource != 6 {
+		t.Fatalf("未收到关闭应答就提前释放了状态: %+v", state.Special)
+	}
+	writeDeviceFrame(t, device, 6, 0x0D, nil)
+	waitForState(t, controller, func(s Snapshot) bool {
+		return s.Special.ActiveSource == 0 && s.Special.ActivePA == 0 && s.Special.LastSource == 0
+	})
 	if err := controller.QuerySpecialPAStatus(5); err != nil {
 		t.Fatal(err)
 	}

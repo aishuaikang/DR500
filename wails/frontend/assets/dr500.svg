@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="none">
+  <title>DR500</title>
+  <defs>
+    <linearGradient id="tile" x1="26" y1="4" x2="98" y2="126" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3086ff"/>
+      <stop offset=".48" stop-color="#1053d2"/>
+      <stop offset="1" stop-color="#072886"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="64" y1="3" x2="64" y2="126" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9bd2ff" stop-opacity=".8"/>
+      <stop offset=".48" stop-color="#2d78e5" stop-opacity="0"/>
+      <stop offset="1" stop-color="#041e73" stop-opacity=".7"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="14" y1="47" x2="86" y2="80" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b0ffff"/>
+      <stop offset=".45" stop-color="#55f9ff"/>
+      <stop offset="1" stop-color="#1bd4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="30" fill="url(#tile)" stroke="url(#rim)" stroke-width="2"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 42V28H66a36 36 0 0 1 0 72H32V86" stroke="white" stroke-width="14"/>
+    <path d="M18 64h15c10 0 11-15 18-15s9 30 17 30 8-15 16-15" stroke="url(#signal)" stroke-width="11"/>
+  </g>
+</svg>

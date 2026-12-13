@@ -6,6 +6,134 @@ import (
 	"testing"
 )
 
+func TestCombBandwidthConsistency(t *testing.T) {
+	const wantError = "梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致"
+	frequencies := []int{1000, 1200, 1400, 1600, 1800}
+	for _, tc := range []struct {
+		text   string
+		values []int
+		valid  bool
+	}{
+		{"8", []int{8}, true},
+		{"8,8,8,8,8", []int{8, 8, 8, 8, 8}, true},
+		{"16,16", []int{16, 16}, true},
+		{"1,2,4,6,12", []int{1, 2, 4, 6, 12}, true},
+		{"20,40", []int{20, 40}, true}, // Raw protocol values, not MHz.
+		{"8,4", []int{8, 4}, false},
+		{"4,8,4", []int{4, 8, 4}, false},
+		{"12,16", []int{12, 16}, false},
+		{"16,16,2", []int{16, 16, 2}, false},
+		{"8,16", []int{8, 16}, false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			got, parseErr := ParseBandwidthList(tc.text, len(tc.values))
+			payload, buildErr := ExternalMultifrequencyPayload(frequencies[:len(tc.values)], tc.values)
+			if !tc.valid {
+				if parseErr == nil || parseErr.Error() != wantError || got != nil {
+					t.Errorf("parsed mixed bandwidths: %v, %v", got, parseErr)
+				}
+				if buildErr == nil || buildErr.Error() != wantError || payload != nil {
+					t.Errorf("encoded mixed bandwidths: %v, %v", payload, buildErr)
+				}
+				return
+			}
+			if parseErr != nil || !reflect.DeepEqual(got, tc.values) || buildErr != nil {
+				t.Fatalf("valid bandwidths: %v, %v, %v", got, parseErr, buildErr)
+			}
+			for i, value := range tc.values {
+				if payload[5+3*i] != byte(value) {
+					t.Errorf("bandwidth %d changed in payload %v", value, payload)
+				}
+			}
+		})
+	}
+}
+
+func TestCombRangeOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		frequencies []int
+		bandwidths  []int
+		wantError   string
+	}{
+		{"touching", []int{7020, 7000}, []int{4, 4}, ""},
+		{"overlap", []int{7000, 7019}, []int{4, 4}, "梳状谱第 1、2 行频点范围重叠"},
+		{"duplicate", []int{7000, 7000}, []int{4, 2}, "梳状谱第 1、2 行频点范围重叠"},
+		{"unsorted", []int{7000, 7100, 6986}, []int{4, 1, 2}, "梳状谱第 1、3 行频点范围重叠"},
+		{"half MHz overlap", []int{7000, 7012}, []int{1, 4}, "梳状谱第 1、2 行频点范围重叠"},
+		{"half MHz gap", []int{7000, 7013}, []int{1, 4}, ""},
+		{"half MHz touching", []int{7000, 7005}, []int{1, 1}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := ExternalMultifrequencyPayload(tc.frequencies, tc.bandwidths)
+			if tc.wantError != "" {
+				if err == nil || err.Error() != tc.wantError || data != nil {
+					t.Fatalf("payload %x, error %v, want %q", data, err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, frequency := range tc.frequencies {
+				point := data[3+3*i : 6+3*i]
+				if int(point[0])<<8|int(point[1]) != frequency || int(point[2]) != tc.bandwidths[i] {
+					t.Fatalf("point %d changed in payload %x", i+1, data)
+				}
+			}
+		})
+	}
+}
+
+func TestNoiseBandwidthRange(t *testing.T) {
+	for address, band := range LegacyBands {
+		for _, width := range []int{0, 49, 50, 51, 100, 199, 200, 201, 400, band.HighMHz - band.LowMHz} {
+			entry := LegacyFrequencyEntry{Address: address, StartMHz: band.HighMHz - width, StopMHz: band.HighMHz}
+			data, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry})
+			valid := width >= 50
+			if valid != (err == nil) || valid != (data != nil) {
+				t.Errorf("Signal%02d 带宽 %d MHz: %v, %v", address, width, data, err)
+			}
+		}
+		for _, entry := range []LegacyFrequencyEntry{
+			{address, band.LowMHz - 1, band.HighMHz},
+			{address, band.LowMHz, band.HighMHz + 1},
+			{address, band.HighMHz, band.LowMHz},
+		} {
+			if data, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry}); err == nil || data != nil {
+				t.Errorf("无效频段不应通过校验：%+v", entry)
+			}
+		}
+	}
+}
+
+func TestMainControllerReplies(t *testing.T) {
+	heartbeat := []byte{0x7E, 0x15, 0, 0x0A, 0, 0, 0xE1, 0x7F}
+	version := []byte{0x7E, 0x15, 0, 0x0B, 0, 2, 3, 1, 0xDA, 0x7F}
+	stream := append(heartbeat, version...)
+	for split := 0; split <= len(stream); split++ {
+		parser := NewFrameStreamParser()
+		frames := append(parser.Feed(stream[:split]), parser.Feed(stream[split:])...)
+		if len(frames) != 2 || !frames[0].IsHeartbeatReply() {
+			t.Fatalf("split %d: %+v", split, frames)
+		}
+		if got, err := frames[1].DeviceVersion(); err != nil || got != "3.1" {
+			t.Fatalf("split %d: version = %q, err = %v", split, got, err)
+		}
+	}
+	for _, f := range []Frame{
+		{Function: 0x0A, Ack: 0xFF}, {Function: 0x0A, Ack: 7},
+		{Function: 0x0A, Address: 1}, {Function: 0x0A, Params: []byte{0}},
+		{Function: 0x0B}, {Function: 0x0B, Address: 1, Params: []byte{3, 1}},
+		{Function: 0x0B, Ack: 1, Params: []byte{3, 1}}, {Function: 0x0B, Params: []byte{3}},
+		{Function: 0x0B, Params: []byte{3, 1, 0}},
+	} {
+		if _, err := f.DeviceVersion(); f.IsHeartbeatReply() || err == nil {
+			t.Fatalf("invalid reply accepted: %+v", f)
+		}
+	}
+}
+
 func TestFrameEncodingAndStreamParsing(t *testing.T) {
 	heartbeat := HeartbeatFrame()
 	if want := []byte{0x7e, 0x15, 0x00, 0x0a, 0xff, 0x00, 0xe2, 0x7f}; !bytes.Equal(heartbeat, want) {
@@ -60,6 +188,12 @@ func TestStreamParserRecoversAfterInvalidChecksum(t *testing.T) {
 }
 
 func TestExternalRoutingAndCommandValues(t *testing.T) {
+	if source, err := ChooseExternalSource([]int{300}, 0); err != nil || source != 6 {
+		t.Fatalf("300 MHz should route to Signal06, got source %d and error %v", source, err)
+	}
+	if _, err := ChooseExternalSource([]int{299}, 0); err == nil {
+		t.Fatal("Signal06 accepted a frequency below 300 MHz")
+	}
 	source, err := ChooseExternalSource([]int{6000, 8000}, 0)
 	if err != nil || source != 5 {
 		t.Fatalf("Signal05 route = %d, %v", source, err)
@@ -92,6 +226,27 @@ func TestExternalRoutingAndCommandValues(t *testing.T) {
 	}
 }
 
+func TestLegacyNoiseFrequencyBoundaries(t *testing.T) {
+	for _, entry := range []LegacyFrequencyEntry{
+		{Address: 1, StartMHz: 300, StopMHz: 350},
+		{Address: 1, StartMHz: 799, StopMHz: 999},
+		{Address: 4, StartMHz: 4000, StopMHz: 4200},
+		{Address: 4, StartMHz: 7950, StopMHz: 8000},
+	} {
+		if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry}); err != nil {
+			t.Fatalf("valid Signal%02d noise-FM range was rejected: %v", entry.Address, err)
+		}
+	}
+	for _, entry := range []LegacyFrequencyEntry{
+		{Address: 1, StartMHz: 299, StopMHz: 349},
+		{Address: 4, StartMHz: 7951, StopMHz: 8001},
+	} {
+		if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry}); err == nil {
+			t.Fatalf("invalid Signal%02d noise-FM range was accepted", entry.Address)
+		}
+	}
+}
+
 func TestPowerAmplifierStatus(t *testing.T) {
 	params := []byte{7, 1, 0x0b, 0xfe, 0x13, 0x88, 0x00, 0xfa, 0x01, 0x2c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	status, err := ParsePAStatusPayload(params)
@@ -113,8 +268,8 @@ func TestCommandPayloadVectors(t *testing.T) {
 		want  []byte
 	}{
 		{"legacy frequency", func() ([]byte, error) {
-			return LegacyFrequencyPayload([]LegacyFrequencyEntry{{Address: 2, StartMHz: 1000, StopMHz: 1400}})
-		}, []byte{0x01, 0x02, 0x03, 0xe8, 0x05, 0x78}},
+			return LegacyFrequencyPayload([]LegacyFrequencyEntry{{Address: 2, StartMHz: 1000, StopMHz: 1050}})
+		}, []byte{0x01, 0x02, 0x03, 0xe8, 0x04, 0x1a}},
 		{"legacy frequency query", func() ([]byte, error) { return LegacyFrequencyQueryPayload(3) }, []byte{0x00, 0x03, 0x00, 0x00, 0x00, 0x00}},
 		{"narrowband", func() ([]byte, error) {
 			return NarrowbandPayload([]NarrowbandEntry{{Address: 1, Enabled: true}, {Address: 2}})
@@ -199,10 +354,31 @@ func TestOperatorInputValidation(t *testing.T) {
 	if _, err := ParseBandwidthList("256,3", 2); err == nil {
 		t.Fatal("out-of-range bandwidth was accepted")
 	}
-	if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{{Address: 2, StartMHz: 999, StopMHz: 1200}}); err == nil {
+	if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{{Address: 2, StartMHz: 999, StopMHz: 1199}}); err == nil {
 		t.Fatal("out-of-band legacy frequency was accepted")
 	}
 	if _, err := NarrowbandPayload([]NarrowbandEntry{{Address: 1}, {Address: 1}}); err == nil {
 		t.Fatal("duplicate narrowband address was accepted")
+	}
+}
+func TestRangeRepliesAndInvalidChannelPairs(t *testing.T) {
+	for _, data := range [][]byte{{0, 22, 160, 22, 176}, {0, 4, 22, 160, 22, 176}} {
+		f := Frame{Address: 4, Function: 0x28, Params: data}
+		entry, err := f.FrequencyRange()
+		if err != nil || entry.StartMHz != 5792 || entry.StopMHz != 5808 {
+			t.Fatalf("频段解析错误: %+v %v", entry, err)
+		}
+	}
+	for _, data := range [][]byte{{0, 3, 22, 160, 22, 176}, {0, 4, 0, 0, 0, 0}, {0, 22, 176, 22, 160}} {
+		f := Frame{Address: 4, Function: 0x28, Params: data}
+		if _, err := f.FrequencyRange(); err == nil {
+			t.Errorf("不应接受 %v", data)
+		}
+	}
+	for _, data := range [][]byte{{0, 1, 0, 2}, {0, 1, 0, 1, 7}, {2, 1, 1}, {0, 5, 0}} {
+		f := Frame{Address: 0xFF, Function: 0x21, Params: data}
+		if _, err := f.LegacyResults(); err == nil {
+			t.Errorf("不应接受 %v", data)
+		}
 	}
 }

@@ -1,32 +1,39 @@
 package main
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+const operationMinWidth = 940
+
 type WindowService struct {
-	mu  sync.Mutex
-	app *application.App
+	mu                sync.Mutex
+	app               *application.App
+	controller        *Controller
+	notifyExitBlocked func()
+	logOwner          application.Window
+	logWindow         application.Window
+	logLayout         *logLayout
+	detailWindow      application.Window
+	detail            LogDetail
+
+	clipboardMu      sync.Mutex
+	setClipboardText func(string) bool
 }
 
-func (service *WindowService) OpenOperation() {
-	service.open(application.WebviewWindowOptions{
-		Name: "operation", Title: "DR500 设备控制", URL: "/operation.html",
-		Width: 1160, Height: 840, MinWidth: 940, MinHeight: 700,
-		Frameless: true,
-		Mac:       glassWindowOptions(),
-	})
-}
-
-func (service *WindowService) OpenAdvanced() {
-	service.open(application.WebviewWindowOptions{
-		Name: "details", Title: "DR500 详细控制", URL: "/index.html",
-		Width: 1500, Height: 950, MinWidth: 1100, MinHeight: 720,
-		Frameless: true,
-		Mac:       glassWindowOptions(),
-	})
+// The Wails JS clipboard API discards SetText's result. Serialize both log
+// views' writes because Wails lazily initializes the native clipboard.
+func (service *WindowService) CopyLogText(text string) error {
+	service.clipboardMu.Lock()
+	defer service.clipboardMu.Unlock()
+	if service.setClipboardText == nil || !service.setClipboardText(text) {
+		return errors.New("复制失败，无法写入剪贴板，请重试")
+	}
+	return nil
 }
 
 func glassWindowOptions() application.MacWindow {
@@ -45,6 +52,13 @@ func (service *WindowService) MinimizeWindow(name string) {
 
 func (service *WindowService) ToggleMaximizeWindow(name string) {
 	if window := service.window(name); window != nil {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		if service.logOwner == window && service.logLayout != nil && service.logLayout.maximised && window.Bounds() == service.logLayout.adjusted {
+			window.SetBounds(service.logLayout.original)
+			service.logLayout = nil
+			return
+		}
 		window.ToggleMaximise()
 	}
 }
@@ -55,21 +69,57 @@ func (service *WindowService) CloseWindow(name string) {
 	}
 }
 
+func (service *WindowService) shouldQuit() bool {
+	if service.controller.approveExit() {
+		return true
+	}
+	service.notifyExitBlocked()
+	return false
+}
+
+func (service *WindowService) onOperationClosing(event *application.WindowEvent) {
+	if !service.shouldQuit() {
+		event.Cancel()
+	}
+}
+
 func (service *WindowService) window(name string) application.Window {
-	if name != "operation" && name != "details" {
+	if name == "log-detail" {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		return service.detailWindow
+	}
+	if name != "operation" && name != "logs" {
 		return nil
 	}
 	window, _ := service.app.Window.GetByName(name)
 	return window
 }
 
-func (service *WindowService) open(options application.WebviewWindowOptions) {
-	service.mu.Lock()
-	defer service.mu.Unlock()
-	if window, exists := service.app.Window.GetByName(options.Name); exists {
-		window.Show()
-		window.Focus()
-		return
+func (service *WindowService) openOperation() {
+	options := application.WebviewWindowOptions{
+		Name: "operation", Title: "DR500 操作台", URL: "/index.html",
+		Width: 1160, Height: 840, MinWidth: operationMinWidth, MinHeight: 700,
+		Frameless: true,
+		Mac:       glassWindowOptions(),
 	}
-	service.app.Window.NewWithOptions(options).Focus()
+	options.Windows.WindowDidMoveDebounceMS = 1
+	window := service.app.Window.NewWithOptions(options)
+	// Hooks run before Wails' own closing listener, including on Alt+F4.
+	window.RegisterHook(events.Common.WindowClosing, service.onOperationClosing)
+	for _, event := range []events.WindowEventType{
+		events.Common.WindowDidMove, events.Common.WindowDidResize,
+		events.Common.WindowRestore, events.Common.WindowMaximise,
+		events.Common.WindowMinimise, events.Common.WindowUnMinimise,
+		events.Common.WindowFocus, events.Common.WindowShow,
+	} {
+		window.OnWindowEvent(event, func(*application.WindowEvent) {
+			service.followLogOwner(window)
+		})
+	}
+	service.watchLogStack(window)
+	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		service.windowClosing(window)
+	})
+	window.Focus()
 }

@@ -23,6 +23,10 @@ func (c *Controller) Connect(host string, port int) error {
 	}
 
 	c.mu.Lock()
+	if c.exiting {
+		c.mu.Unlock()
+		return errors.New("程序正在退出")
+	}
 	if c.intent != nil {
 		c.mu.Unlock()
 		return c.reportError(errors.New("连接已建立或正在连接"))
@@ -134,14 +138,28 @@ func (c *Controller) runConnection(session *connectionSession, address string) {
 }
 
 func (c *Controller) Disconnect() {
+	_ = c.disconnect(true)
+}
+
+// DisconnectIfIdle is the operator action. Shutdown still needs to tear down
+// the session even if the process is being terminated by the operating system.
+func (c *Controller) DisconnectIfIdle() error {
+	return c.disconnect(false)
+}
+
+func (c *Controller) disconnect(force bool) error {
 	c.commandMu.Lock()
 	defer c.commandMu.Unlock()
 	c.mu.Lock()
+	if !force && c.hasOutputLocked() {
+		c.mu.Unlock()
+		return errors.New("请先关闭当前输出，待设备确认后再断开连接")
+	}
 	intent := c.intent
 	session := c.active
 	if intent == nil {
 		c.mu.Unlock()
-		return
+		return nil
 	}
 	c.intent = nil
 	c.active = nil
@@ -161,6 +179,7 @@ func (c *Controller) Disconnect() {
 		close(session.done)
 	}
 	c.publish(snapshot)
+	return nil
 }
 
 func (c *Controller) closeSession(session *connectionSession, reason string) {
@@ -176,7 +195,9 @@ func (c *Controller) closeSession(session *connectionSession, reason string) {
 	wasConnected := c.state.Connection.Phase == "connected"
 	c.state.Connection.Phase = "reconnecting"
 	c.state.Connection.Status = "reconnecting"
+	targets := c.outputTargetsLocked()
 	c.resetDisconnectedStateLocked()
+	c.markInterruptedOutputsLocked(targets)
 	if wasConnected {
 		if reason == "心跳应答超时" {
 			c.state.Connection.DeviceStatus = "● 心跳应答超时"
@@ -199,17 +220,49 @@ func (c *Controller) closeSession(session *connectionSession, reason string) {
 }
 
 func (c *Controller) resetDisconnectedStateLocked() {
+	c.startingOutput = false
 	c.cancelOutputTimerLocked()
+	c.state.RecentStops = nil
 	c.state.Connection.DeviceStatus = "● 设备离线"
+	c.state.Connection.DeviceVersion = ""
+	c.state.Connection.VersionPending = false
+	c.state.Connection.VersionError = ""
+	c.state.LastResponse = "暂无应答"
+	c.state.LastResponseTone = "neutral"
 	c.state.Heartbeat.Status = "未连接"
 	c.lastHeartbeatAck = time.Time{}
 	c.lastHeartbeatSent = time.Time{}
+	c.pendingLegacyEnables = nil
+	clear(c.pendingFrequency)
+	clear(c.pendingStops)
+	clear(c.specialProblems)
+	c.lastNarrowCommand = nil
+	c.cancelNarrowTimerLocked()
+	c.narrowStopRequested = false
+	c.narrowDuration = 0
+	for i, channel := range c.state.Narrow {
+		c.state.Narrow[i] = NarrowState{Address: channel.Address, Status: "状态未知", Tone: "neutral"}
+	}
+	for index := range c.state.Legacy {
+		card := &c.state.Legacy[index]
+		card.EnableConfirmed = false
+		card.Closing = false
+		card.AutoStopAt, card.EnableError = "", ""
+		card.EnableResult, card.FrequencyResult = "", ""
+		if card.Enabled || card.Status != "待机" {
+			card.Status = "连接已断开，链路状态未知"
+			card.Tone = "neutral"
+		}
+		card.Enabled = false
+	}
 	c.state.Special.ActiveSource = 0
+	c.state.Special.LastSource = 0
 	c.state.Special.ActivePA = 0
+	c.state.Special.ActiveOutputs = []SpecialOutputState{}
 	c.state.Special.Status = "当前输出：连接已断开，状态未知"
 	c.state.Special.Tone = "neutral"
 	c.pendingSpecialStarts = nil
-	c.pendingSpecialStatus = 0
+	c.pendingSpecialStatuses = nil
 	c.state.Special.PAStatus = "功放状态：连接已断开，当前链路未知"
 	c.state.Special.PATone = "neutral"
 }
@@ -252,6 +305,10 @@ func (c *Controller) readLoop(session *connectionSession) {
 // sendRaw is called with commandMu held so writes and response updates stay ordered.
 func (c *Controller) sendRaw(frame []byte, silentWhenDisconnected bool) (*connectionSession, error) {
 	c.mu.RLock()
+	if c.exiting {
+		c.mu.RUnlock()
+		return nil, errors.New("程序正在退出")
+	}
 	session := c.active
 	connected := session != nil && session.conn != nil && c.state.Connection.Phase == "connected"
 	c.mu.RUnlock()
@@ -301,16 +358,17 @@ func (c *Controller) sendCommand(address, function int, params []byte, descripti
 	if _, err := c.sendRaw(frame, false); err != nil {
 		return err
 	}
-	name := protocol.FunctionText[byte(function)]
-	if name == "" {
-		name = fmt.Sprintf("0x%02X", function)
-	}
+	query := function == 0x28 && len(params) == 6 && params[0] == 0
+	name := protocol.FunctionName(byte(address), byte(function), query)
 	suffix := ""
 	if description != "" {
 		suffix = " · " + description
 	}
 	c.mu.Lock()
-	c.logLocked("TX", fmt.Sprintf("ADDR=0x%02X %s%s\n    %s", address, name, suffix, protocol.Hex(frame)))
+	c.appendLogLocked(LogEntry{
+		Level: "TX", frequencyQuery: query,
+		Message: fmt.Sprintf("ADDR=0x%02X %s%s\n    %s", address, name, suffix, protocol.Hex(frame)),
+	})
 	snapshot := c.changedLocked()
 	c.mu.Unlock()
 	c.publish(snapshot)
@@ -355,9 +413,52 @@ func (c *Controller) heartbeatLoop(session *connectionSession) {
 				timer.Reset(time.Duration(interval) * time.Second)
 			}
 		case <-watch.C:
+			c.checkVersionTimeout(session)
+			c.checkReplyTimeouts(session, time.Now())
 			c.refreshHeartbeatAge(session)
 		}
 	}
+}
+
+// QueryDeviceVersion reads the main controller version on the existing connection.
+func (c *Controller) QueryDeviceVersion() error {
+	c.commandMu.Lock()
+	defer c.commandMu.Unlock()
+	c.mu.RLock()
+	pending := c.state.Connection.VersionPending
+	c.mu.RUnlock()
+	if pending {
+		// 前端收到查询中的状态前，重复点击仍共用这次查询。
+		return nil
+	}
+	if err := c.sendCommand(0, 0x0B, nil, ""); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.active.versionDeadline = time.Now().Add(3 * time.Second)
+	c.state.Connection.DeviceVersion = ""
+	c.state.Connection.VersionError = ""
+	c.state.Connection.VersionPending = true
+	snapshot := c.changedLocked()
+	c.mu.Unlock()
+	c.publish(snapshot)
+	return nil
+}
+
+func (c *Controller) checkVersionTimeout(session *connectionSession) {
+	c.mu.Lock()
+	if c.active != session || !c.state.Connection.VersionPending || time.Now().Before(session.versionDeadline) {
+		c.mu.Unlock()
+		return
+	}
+	c.state.Connection.VersionPending = false
+	c.state.Connection.VersionError = "查询超时"
+	c.state.LastResponse = "设备版本查询超时"
+	c.state.LastResponseTone = "error"
+	c.logLocked("WARN", c.state.LastResponse)
+	snapshot := c.changedLocked()
+	c.mu.Unlock()
+	c.publish(snapshot)
 }
 
 func (c *Controller) refreshHeartbeatAge(session *connectionSession) {
@@ -368,9 +469,12 @@ func (c *Controller) refreshHeartbeatAge(session *connectionSession) {
 		c.mu.RUnlock()
 		return
 	}
-	reference := c.lastHeartbeatAck
-	if reference.IsZero() {
-		reference = session.connectedAt
+	reference := session.connectedAt
+	if c.lastHeartbeatAck.After(reference) {
+		reference = c.lastHeartbeatAck
+	}
+	if session.heartbeatWatchStarted.After(reference) {
+		reference = session.heartbeatWatchStarted
 	}
 	age := time.Since(reference)
 	limit := max(15, c.state.Heartbeat.IntervalSeconds*2)
@@ -391,7 +495,7 @@ func (c *Controller) sendHeartbeatForSession(session *connectionSession, forceLo
 	c.commandMu.Lock()
 	defer c.commandMu.Unlock()
 	c.mu.RLock()
-	current := c.active == session && c.state.Connection.Phase == "connected"
+	current := c.active == session && c.state.Connection.Phase == "connected" && (forceLog || c.state.Heartbeat.Auto)
 	c.mu.RUnlock()
 	if !current {
 		return nil
@@ -413,7 +517,7 @@ func (c *Controller) sendHeartbeatLocked(forceLog bool) error {
 	c.lastHeartbeatSent = time.Now()
 	c.state.Heartbeat.Status = "心跳已发送，等待应答…"
 	if forceLog || c.state.Heartbeat.LogFrames {
-		c.logLocked("TX", "心跳\n    "+protocol.Hex(frame))
+		c.logHeartbeatLocked("TX", "心跳\n    "+protocol.Hex(frame))
 	}
 	snapshot := c.changedLocked()
 	c.mu.Unlock()
@@ -429,15 +533,21 @@ func (c *Controller) SetHeartbeat(settings HeartbeatSettings) error {
 	if settings.IntervalSeconds < 2 || settings.IntervalSeconds > 30 {
 		return c.reportError(errors.New("心跳间隔必须在2～30秒之间"))
 	}
+	c.commandMu.Lock()
+	defer c.commandMu.Unlock()
 	c.mu.Lock()
+	session := c.active
+	changed := c.state.Heartbeat.Auto != settings.Auto || c.state.Heartbeat.IntervalSeconds != settings.IntervalSeconds
+	if changed && settings.Auto && session != nil {
+		session.heartbeatWatchStarted = time.Now()
+	}
 	c.state.Heartbeat.Auto = settings.Auto
 	c.state.Heartbeat.IntervalSeconds = settings.IntervalSeconds
 	c.state.Heartbeat.LogFrames = settings.LogFrames
-	session := c.active
 	snapshot := c.changedLocked()
 	c.mu.Unlock()
 	c.publish(snapshot)
-	if session != nil {
+	if changed && session != nil {
 		select {
 		case session.heartbeatChanged <- struct{}{}:
 		default:

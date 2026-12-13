@@ -1,0 +1,168 @@
+.output-display {
+  --display-ink: #465975;
+  --display-lamp: #8896aa;
+  --display-mono: "Cascadia Mono", Consolas, monospace;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid #a7b4c6;
+  border-radius: 14px;
+  background: linear-gradient(#b3bfce, #e7edf5 40%, #f8faff 82%, #dce4ee);
+  box-shadow: 0 1px 0 white, inset 0 1px 1px #0002, 0 1px 5px #2c333611;
+  container-type: size;
+}
+.output-display[data-phase="running"] {
+  --display-ink: var(--dr500-blue);
+  --display-lamp: var(--dr500-bright);
+}
+.output-display[data-phase="starting"], .output-display[data-phase="stopping"] {
+  --display-ink: #2e5187;
+  --display-lamp: #6a96d5;
+}
+.output-display[data-phase="unknown"] {
+  --display-ink: #b23524;
+  --display-lamp: #e35b44;
+}
+.instrument-glass {
+  --gap: clamp(18px, 2.7cqw, 42px);
+  --clock-width: clamp(172px, min(21cqw, 154cqh), 260px);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: clamp(204px, 22cqw, 340px) minmax(0, 1fr) calc(var(--clock-width) + var(--gap));
+  align-items: center;
+  gap: var(--gap);
+  height: 100%;
+  padding-inline: var(--gap);
+  border-radius: 9px;
+  border: 1px solid #acbbd1;
+  color: #415572;
+  background:
+    linear-gradient(122deg, #ffffff7a, transparent 20%, transparent 54%, #ffffff38 54%, transparent 67%),
+    radial-gradient(circle, #2847791a .85px, transparent 1.1px) 0 0 / 4px 4px,
+    linear-gradient(160deg, #f2f7ff 0%, #e5edf9 48%, #f6faff 100%);
+  box-shadow: inset 0 3px 9px #17396520, inset 0 1px 1px #22467721, 0 1px 1px #fff;
+}
+.instrument-status, .instrument-meter, .instrument-clock { min-width: 0; }
+.instrument-state {
+  display: flex;
+  align-items: center;
+  gap: .42em;
+  color: var(--display-ink);
+  font-size: clamp(28px, min(3.5cqw, 27cqh), 44px);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: .045em;
+  white-space: nowrap;
+}
+.instrument-state::before {
+  content: "";
+  width: .45em;
+  height: .45em;
+  border-radius: 50%;
+  background: var(--display-lamp);
+  box-shadow: inset 0 1px 2px #20385a4d, 0 1px 1px #fff;
+}
+.output-display[data-phase="running"] .instrument-state::before {
+  background: radial-gradient(circle at 42% 35%, #b0ffff, var(--display-lamp) 38%, var(--dr500-blue) 85%);
+  box-shadow: 0 0 5px 1px #3086ff9c, 0 0 16px 4px #3086ff45;
+}
+.instrument-description {
+  display: flex;
+  align-items: center;
+  gap: .75em;
+  color: #304566;
+  font-weight: 600;
+  font-size: clamp(14px, 1.45cqw, 17px);
+  margin-top: clamp(4px, 7cqh, 12px);
+  white-space: nowrap;
+}
+.instrument-description span, .instrument-description small { overflow: hidden; text-overflow: ellipsis; }
+.instrument-description span { flex-shrink: 0; max-width: 100%; }
+.instrument-description small { font-size: .91em; font-weight: 500; }
+.instrument-description span:not(:empty) + small:not(:empty) {
+  padding-inline-start: .85em;
+  border-inline-start: 1px solid #b1c2da;
+}
+.instrument-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: clamp(12px, 1.16cqw, 14px);
+  font-weight: 600;
+  letter-spacing: .08em;
+  line-height: 1.45;
+}
+.instrument-meter .instrument-heading span {
+  color: var(--display-ink);
+  font: 700 1.12em var(--display-mono);
+}
+.instrument-track {
+  height: clamp(28px, 26cqh, 48px);
+  margin-block: clamp(7px, 8cqh, 14px) 6px;
+  background: linear-gradient(#c2cee0, #d4deed);
+  mask:
+    linear-gradient(#000 calc(50% - 1px), transparent 0 calc(50% + 1px), #000 0),
+    linear-gradient(to right, #000 calc(100% - clamp(2px, .23cqw, 4px)), transparent 0) 0 0 / calc(100% / 60) 100%;
+  mask-composite: intersect;
+}
+.instrument-fill {
+  position: relative;
+  overflow: hidden;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(var(--dr500-blue), var(--dr500-bright) 45%, #237bff 55%, #0b46bc);
+}
+.output-display[data-phase="running"] .instrument-track {
+  filter: drop-shadow(0 0 5px #3086ff40);
+}
+.instrument-scale {
+  display: flex;
+  justify-content: space-between;
+  position: relative;
+  padding-top: 11px;
+  font: clamp(11px, 1.1cqw, 13px)/1.2 var(--display-mono);
+  background:
+    linear-gradient(to right, #677fa2 1px, transparent 1px) top left / calc(100% / 12) 8px repeat-x,
+    linear-gradient(to right, #9bafca 1px, transparent 1px) top left / calc(100% / 60) 4px repeat-x;
+}
+.instrument-scale span:not(:first-child, :last-child) {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.instrument-scale span:nth-child(2) { left: 25%; }
+.instrument-scale span:nth-child(4) { left: 75%; }
+.instrument-clock {
+  border-inline-start: 1px solid #b8c8de;
+  padding-inline-start: var(--gap);
+}
+.instrument-clock small { font: 1em var(--display-mono); letter-spacing: .12em; }
+.instrument-clock svg {
+  display: block;
+  margin-top: clamp(5px, 5cqh, 9px);
+  width: 100%;
+  fill: var(--display-ink);
+}
+.instrument-shadow { fill: #213d6812; }
+.output-display[data-phase="running"] .instrument-clock svg {
+  filter: drop-shadow(0 0 4px #3086ff45);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .output-display[data-phase="running"] .instrument-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 32%, var(--dr500-signal) 48%, #b0ffff 50%, transparent 58%);
+    animation: instrument-sweep 2.15s linear infinite;
+  }
+  .output-display[data-phase="running"] .instrument-state::before {
+    animation: instrument-glow 2.15s ease-in-out infinite;
+  }
+}
+@keyframes instrument-sweep {
+  from { transform: translateX(-60%); }
+  to { transform: translateX(70%); }
+}
+@keyframes instrument-glow {
+  50% { box-shadow: 0 0 6px 2px #3086ff9c, 0 0 22px 7px #3086ff57; }
+}

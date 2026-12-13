@@ -4,6 +4,8 @@ import (
 	"embed"
 	"io/fs"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -12,21 +14,35 @@ import (
 //go:embed all:frontend
 var frontendAssets embed.FS
 
+//go:embed build/appicon.png
+var appIcon []byte
+
 func main() {
 	assets, err := fs.Sub(frontendAssets, "frontend")
 	if err != nil {
 		log.Fatal(err)
 	}
 	controller := NewController()
-	windows := &WindowService{}
+	if dir, err := os.UserConfigDir(); err == nil {
+		controller.loadLogPreferences(filepath.Join(dir, "DR500", "log-filters.json"))
+	} else {
+		controller.logLocked("WARN", "无法定位用户配置目录，日志筛选仅本次生效")
+	}
+	windows := &WindowService{controller: controller}
 	app := application.New(application.Options{
-		Name:     "DR500 功放与信号源控制上位机",
-		Services: []application.Service{application.NewService(controller), application.NewService(windows)},
-		Assets:   application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
-		Mac:      application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Name:       "DR500 功放与信号源控制上位机",
+		Icon:       appIcon,
+		Services:   []application.Service{application.NewService(controller), application.NewService(windows)},
+		Assets:     application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+		Mac:        application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		ShouldQuit: windows.shouldQuit,
 	})
 	windows.app = app
-	windows.OpenOperation()
+	windows.notifyExitBlocked = func() {
+		app.Event.Emit("dr500:exit-blocked", exitBlockedMessage)
+	}
+	windows.setClipboardText = app.Clipboard.SetText
+	windows.openOperation()
 	controller.setEmitter(func(state Snapshot) {
 		app.Event.Emit("dr500:state", state)
 	})
@@ -37,7 +53,7 @@ func main() {
 			AddFilter("文本文件", "*.txt")
 		window := app.Window.Current()
 		if window == nil {
-			window, _ = app.Window.GetByName("details")
+			window, _ = app.Window.GetByName("operation")
 		}
 		if window != nil {
 			dialog.AttachToWindow(window)
