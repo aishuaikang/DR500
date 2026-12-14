@@ -18,6 +18,8 @@ type WindowService struct {
 	logOwner          application.Window
 	logWindow         application.Window
 	logLayout         *logLayout
+	macNormalBounds   application.Rect
+	macZoomPending    bool
 	detailWindow      application.Window
 	detail            LogDetail
 
@@ -55,8 +57,7 @@ func (service *WindowService) ToggleMaximizeWindow(name string) {
 		service.mu.Lock()
 		defer service.mu.Unlock()
 		if service.logOwner == window && service.logLayout != nil && service.logLayout.maximised && window.Bounds() == service.logLayout.adjusted {
-			window.SetBounds(service.logLayout.original)
-			service.logLayout = nil
+			service.unmaximiseLogOwner(window)
 			return
 		}
 		window.ToggleMaximise()

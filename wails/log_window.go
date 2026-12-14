@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -29,10 +30,19 @@ func logBounds(owner, work application.Rect) application.Rect {
 }
 
 func windowWorkArea(owner application.Window) application.Rect {
-	if screen, err := owner.GetScreen(); err == nil && screen != nil {
-		return screen.WorkArea
+	screen, err := owner.GetScreen()
+	if err != nil || screen == nil {
+		return application.Rect{}
 	}
-	return application.Rect{}
+	work := screen.WorkArea
+	// Wails 3.0 on macOS returns physical pixels from GetScreen, while
+	// Bounds and SetBounds use points, including the display origin.
+	if runtime.GOOS == "darwin" && screen.ScaleFactor > 1 && work == screen.PhysicalWorkArea {
+		points := func(px int) int { return int(float64(px) / float64(screen.ScaleFactor)) }
+		work.X, work.Y = points(work.X), points(work.Y)
+		work.Width, work.Height = points(work.Width), points(work.Height)
+	}
+	return work
 }
 
 // Reserve the right edge when opening the log or maximising the pair.
@@ -55,6 +65,17 @@ func (service *WindowService) fitLogOwner(owner application.Window, work applica
 		owner.UnMaximise()
 	}
 	original := owner.Bounds()
+	if maximised && !service.macNormalBounds.IsEmpty() {
+		// UnMaximise returns before the macOS animation has restored the frame.
+		original = service.macNormalBounds
+		service.macZoomPending = true
+		// A title-bar double-click zooms the owner directly, even when
+		// the pair already fills the work area.
+		if service.logLayout != nil && service.logLayout.maximised {
+			service.unmaximiseLogOwner(owner)
+			return
+		}
+	}
 	target := original
 	if maximised {
 		target = work
@@ -63,6 +84,22 @@ func (service *WindowService) fitLogOwner(owner application.Window, work applica
 	if adjusted != original || maximised {
 		owner.SetBounds(adjusted)
 		service.logLayout = &logLayout{original: original, adjusted: owner.Bounds(), maximised: maximised}
+	}
+}
+
+func (service *WindowService) unmaximiseLogOwner(owner application.Window) {
+	layout := service.logLayout
+	adjusted := layout.original
+	if runtime.GOOS == "darwin" {
+		// The pre-zoom frame may have been flush against the right edge.
+		adjusted = makeLogSpace(adjusted, windowWorkArea(owner), operationMinWidth)
+	}
+	owner.SetBounds(adjusted)
+	if adjusted == layout.original {
+		service.logLayout = nil
+	} else {
+		layout.adjusted = owner.Bounds()
+		layout.maximised = false
 	}
 }
 
@@ -114,6 +151,7 @@ func (service *WindowService) OpenLogs() error {
 func (service *WindowService) followLogOwner(owner application.Window) {
 	service.mu.Lock()
 	defer service.mu.Unlock()
+	service.observeOperationZoom(owner)
 	log := service.logWindow
 	if log == nil || service.logOwner != owner {
 		return
