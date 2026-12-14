@@ -228,6 +228,7 @@ func TestSignal06UsesEachCombBandwidth(t *testing.T) {
 		if err := c.StartSpecial(req); err != nil {
 			t.Fatal(err)
 		}
+		expectSignal6Attenuation(t, device, 5)
 		got := readDeviceFrame(t, device)
 		if got.Address != 6 || got.Function != 0x28 || protocol.Hex(got.Params) != tc.params {
 			t.Fatalf("Signal06 各频点带宽不一致：%s", got.Hex())

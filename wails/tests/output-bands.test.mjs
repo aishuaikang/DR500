@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBands, selectedBands, specialRequest, toggleBand } from "../frontend/output-bands.js";
+import { createBands, selectedBands, specialBandHint, specialRequest, toggleBand } from "../frontend/output-bands.js";
 
 const legacy = [[300,999],[1000,1999],[2000,3999],[4000,8000]]
   .map(([lowMHz, highMHz], i) => ({ address: i + 1, lowMHz, highMHz, startMHz: lowMHz, stopMHz: highMHz }));
 const bands = createBands({ legacy, special: { bands: [
-  ...legacy.map(({lowMHz, highMHz}) => ({source: 6, lowMHz, highMHz: Math.min(highMHz, 5999)})),
+  ...legacy.map(({lowMHz, highMHz}, index) => ({
+    source: 6, lowMHz, highMHz: Math.min(highMHz, 5999), startupAttenuationDB: [20, 20, 20, 5][index],
+  })),
   {source: 5, lowMHz: 6000, highMHz: 8000},
 ] } });
+
+test("频段提示使用控制端的启动衰减值，切换到 Signal05 或取消选择时清除", () => {
+  const selected = new Map();
+  const hint = () => specialBandHint(selectedBands(bands, selected, 49)[0]);
+  for (const [index, db] of [[0, 20], [2, 20], [3, 5], [1, 20]]) {
+    toggleBand(selected, bands.special[index]);
+    assert.ok(hint().endsWith(`启动前自动衰减 ${db} dB`));
+  }
+  toggleBand(selected, bands.special[1]);
+  assert.doesNotMatch(hint(), /衰减/);
+  toggleBand(selected, bands.special[4]);
+  assert.doesNotMatch(hint(), /衰减/);
+});
 
 test("单音、双音、GFSK 和梳状谱共用一个选择，切换信号源和同源频段都会替换，重复点击取消", () => {
   const selected = new Map();

@@ -104,6 +104,7 @@ func TestOutputGuardSpecialTimeoutAndFailure(t *testing.T) {
 	if err := c.StartSpecial(start); err != nil {
 		t.Fatal(err)
 	}
+	expectSignal6Attenuation(t, device, 5)
 	readDeviceFrame(t, device)
 	if !c.GetState().OutputLocked || c.approveExit() {
 		t.Fatal("启动待确认期间不能退出")
@@ -115,6 +116,7 @@ func TestOutputGuardSpecialTimeoutAndFailure(t *testing.T) {
 	if err := c.StartSpecial(start); err != nil {
 		t.Fatal(err)
 	}
+	expectSignal6Attenuation(t, device, 5)
 	readDeviceFrame(t, device)
 	c.checkReplyTimeouts(session, time.Now().Add(replyTimeout+time.Second))
 	if s := c.GetState(); !s.OutputLocked || !slices.Equal(s.Special.Unconfirmed, []int{6}) {

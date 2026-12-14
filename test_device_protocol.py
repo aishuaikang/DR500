@@ -3,9 +3,9 @@
 import unittest
 
 from signal_control_protocol import (
-    LEGACY_BANDS, FrameStreamParser, ProtocolError, build_frame, decode_frame,
+    LEGACY_BANDS, FrameStreamParser, ProtocolError, attenuation_payload_db, build_frame, decode_frame,
     external_multifrequency_payload, heartbeat_frame, legacy_frequency_payload,
-    parse_bandwidth_list,
+    parse_bandwidth_list, signal6_startup_settings,
 )
 
 
@@ -13,9 +13,32 @@ HEARTBEAT = bytes.fromhex("7E 15 00 0A FF 00 E2 7F")
 HEARTBEAT_REPLY = bytes.fromhex("7E 15 00 0A 00 00 E1 7F")
 VERSION_QUERY = bytes.fromhex("7E 15 00 0B 00 00 E0 7F")
 VERSION_REPLY = bytes.fromhex("7E 15 00 0B 00 02 03 01 DA 7F")
+SIGNAL06_ATTENUATION_20_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 4E 20 E3 7F")
+SIGNAL06_ATTENUATION_5_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 13 88 B6 7F")
 
 
 class DeviceProtocolTest(unittest.TestCase):
+    def test_signal06_startup_attenuation(self):
+        for frequencies, expected_db, frame in (
+            ((300, 999, 1000, 1999, 2000, 3999), 20, SIGNAL06_ATTENUATION_20_DB),
+            ((4000, 5999), 5, SIGNAL06_ATTENUATION_5_DB),
+        ):
+            for frequency_mhz in frequencies:
+                with self.subTest(frequency_mhz=frequency_mhz):
+                    _, db, payload = signal6_startup_settings(frequency_mhz)
+                    self.assertEqual(db, expected_db)
+                    self.assertEqual(build_frame(6, 0x90, payload), frame)
+        for frequency_mhz in (299, 6000):
+            with self.assertRaises(ProtocolError):
+                signal6_startup_settings(frequency_mhz)
+
+    def test_manual_attenuation_retains_its_limits_and_precision(self):
+        for db in (5, 9.999, 40.001):
+            with self.assertRaises(ProtocolError):
+                attenuation_payload_db(db)
+        for db, value in ((10, 10000), (12.345, 12345), (40, 40000)):
+            self.assertEqual(attenuation_payload_db(db), value.to_bytes(4, "big"))
+
     def test_comb_bandwidth_consistency(self):
         frequencies = [1000, 1200, 1400, 1600, 1800]
         for values in ([8], [8] * 5, [16, 16], [1, 2, 4, 6, 12], [20, 40]):

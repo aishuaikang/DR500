@@ -6,13 +6,18 @@ export const sourceName = (source) => `Signal${String(source).padStart(2, "0")}`
 
 export function createBands(state) {
   const centers = [500, 1500, 3000, 4500, 7000];
-  const special = state.special.bands.map(({ source, lowMHz, highMHz }, index) => ({
-    source, lowMHz, highMHz, defaultMHz: centers[index],
-  }));
+  const special = state.special.bands.map((band, index) => ({ ...band, defaultMHz: centers[index] }));
   const noise = state.legacy.map(({ address, lowMHz, highMHz, startMHz, stopMHz }) => ({
     source: address, lowMHz, highMHz, startMHz, stopMHz,
   }));
   return { special, noise };
+}
+
+export function specialBandHint(band) {
+  const hint = "仅可单选　·　单位 MHz";
+  return band?.startupAttenuationDB
+    ? `${hint}　·　启动前自动衰减 ${band.startupAttenuationDB} dB`
+    : hint;
 }
 
 // Signal05 和 Signal06 共用一个选择，噪声调频各路独立。

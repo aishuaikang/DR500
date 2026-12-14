@@ -467,12 +467,23 @@ def external_close_payload() -> bytes:
     return b"\x01\x00"
 
 
+def _encode_attenuation_db(db_value: float) -> bytes:
+    return round(db_value * 1000.0).to_bytes(4, "big")
+
+
+def signal6_startup_settings(frequency_mhz: int) -> tuple[int, int, bytes]:
+    """返回 Signal06 的功放编号、启动衰减值（dB）及 0x90 的参数。"""
+    pa = signal6_pa_for_frequency(frequency_mhz)
+    db = 5 if pa == 4 else 20
+    return pa, db, _encode_attenuation_db(db)
+
+
 def attenuation_payload_db(db_value: float) -> bytes:
+    """手动衰减仍限于 10～40 dB。"""
     db_value = float(db_value)
     if not 10.0 <= db_value <= 40.0:
         raise ProtocolError("衰减值必须在10～40dB之间")
-    scaled = round(db_value * 1000.0)
-    return scaled.to_bytes(4, "big")
+    return _encode_attenuation_db(db_value)
 
 
 def _split_values(text: str) -> list[str]:

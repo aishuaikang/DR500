@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"io"
 	"net"
 	"os"
@@ -47,6 +48,15 @@ func readDeviceFrame(t *testing.T, conn net.Conn) protocol.Frame {
 	return frame
 }
 
+func expectSignal6Attenuation(t *testing.T, device net.Conn, wantDB int) {
+	t.Helper()
+	frame := readDeviceFrame(t, device)
+	if frame.Address != 6 || frame.Function != 0x90 || frame.Ack != 0 ||
+		len(frame.Params) != 4 || binary.BigEndian.Uint32(frame.Params) != uint32(wantDB*1000) {
+		t.Fatalf("Signal06 启动前应先设置 %d dB 衰减，实际收到 %s", wantDB, frame.Hex())
+	}
+}
+
 func writeDeviceFrame(t *testing.T, conn net.Conn, address, function int, params []byte) {
 	t.Helper()
 	frame, err := protocol.BuildFrame(address, function, params, 0)
@@ -66,7 +76,11 @@ func TestOutputDurationLimits(t *testing.T) {
 				func() error { return c.StartNoiseFM([]int{1}, seconds) },
 				func() error { return c.SetOutputNarrowband([]int{1}, seconds) },
 				func() error {
-					return c.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, CenterMHz: 4500, DurationSeconds: seconds})
+					err := c.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, CenterMHz: 4500, DurationSeconds: seconds})
+					if err == nil {
+						expectSignal6Attenuation(t, device, 5)
+					}
+					return err
 				},
 			} {
 				err := start()
@@ -189,6 +203,7 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	expectSignal6Attenuation(t, device, 5)
 	command = readDeviceFrame(t, device)
 	if command.Address != 6 || command.Function != 0x28 || protocol.Hex(command.Params) != "01 00 02 10 04 0A 10 68 0A" {
 		t.Fatalf("Signal06 多频报文错误: %s", command.Hex())
@@ -262,6 +277,7 @@ func TestToneOffsetByMode(t *testing.T) {
 		if err := controller.StartSpecial(request); err != nil {
 			t.Fatal(err)
 		}
+		expectSignal6Attenuation(t, device, 5)
 		frame := readDeviceFrame(t, device)
 		if int(frame.Function) != tc.mode || protocol.Hex(frame.Params) != tc.wantParams {
 			t.Fatalf("频偏与波形不符：%s", frame.Hex())
@@ -270,6 +286,88 @@ func TestToneOffsetByMode(t *testing.T) {
 		if len(logs) == 0 || !strings.Contains(logs[len(logs)-1].Message, tc.wantLog) {
 			t.Fatalf("日志未记录实际频偏，期望 %q，得到 %+v", tc.wantLog, logs)
 		}
+	}
+}
+
+func TestSignal06StartupAttenuationBoundaries(t *testing.T) {
+	c, device := localController(t)
+	for _, tc := range []struct {
+		source, mode, centerMHz, wantDB int
+	}{
+		{6, 0x31, 300, 20},
+		{0, 0x32, 3999, 20},
+		{6, 0x32, 4000, 5},
+		{0, 0x33, 5999, 5},
+		{0, 0x31, 2000, 20},
+	} {
+		req := SpecialRequest{Source: tc.source, Mode: tc.mode, CenterMHz: tc.centerMHz, DurationSeconds: 60}
+		if err := c.StartSpecial(req); err != nil {
+			t.Fatal(err)
+		}
+		expectSignal6Attenuation(t, device, tc.wantDB)
+		start := readDeviceFrame(t, device)
+		if start.Address != 6 || int(start.Function) != tc.mode || len(start.Params) < 3 ||
+			int(binary.BigEndian.Uint16(start.Params[1:3])) != tc.centerMHz {
+			t.Fatalf("%d MHz 衰减设置后的启动命令错误：%s", tc.centerMHz, start.Hex())
+		}
+	}
+	// 新分段只针对 Signal06。6000 MHz 自动选到 Signal05，仍直接启动。
+	if err := c.StartSpecial(SpecialRequest{Mode: 0x33, CenterMHz: 6000, DurationSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if f := readDeviceFrame(t, device); f.Address != 5 || f.Function != 0x33 || protocol.Hex(f.Params) != "00 03 E8" {
+		t.Fatalf("6000 MHz 启动命令错误：%s", f.Hex())
+	}
+	expectOutputQuiet(t, device, 30*time.Millisecond)
+}
+
+func TestInvalidSignal06RequestDoesNotChangeAttenuation(t *testing.T) {
+	c, device := localController(t)
+	for _, req := range []SpecialRequest{
+		{Mode: 0x31, CenterMHz: 299},
+		{Mode: 0x33, CenterMHz: 6000},
+		{Mode: 0x32, CenterMHz: 4000, OffsetKHz: 20001},
+		{Mode: 0x28, FrequenciesText: "3995,4005", BandwidthsText: "1,1"},
+	} {
+		req.Source, req.DurationSeconds = 6, 60
+		if err := c.StartSpecial(req); err == nil {
+			t.Fatalf("应拒绝无效参数：%+v", req)
+		}
+	}
+	if err := c.SetAttenuation(AttenuationRequest{Source: 6, Mode: 0x31, CenterMHz: 4500, DB: 5}); err == nil {
+		t.Fatal("5 dB 启动预设不应放宽手动衰减范围")
+	}
+	expectOutputQuiet(t, device, 30*time.Millisecond)
+}
+
+func TestSignal06AttenuationWriteFailureAbortsStart(t *testing.T) {
+	c := NewController()
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	c.active = &connectionSession{conn: local, cancel: func() {}, done: make(chan struct{})}
+	c.state.Connection.Phase = "connected"
+	done := make(chan error, 1)
+	go func() {
+		done <- c.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, CenterMHz: 4000, DurationSeconds: 60})
+	}()
+	// 只读帧头便断开，使第一次写入失败。
+	var header [6]byte
+	if err := peer.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(peer, header[:]); err != nil {
+		t.Fatal(err)
+	}
+	peer.Close()
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "发送失败") {
+		t.Fatalf("未返回衰减设置的写入错误：%v", err)
+	}
+	if header != [6]byte{0x7E, 0x15, 6, 0x90, 0, 4} {
+		t.Fatalf("写入的首帧不是 Signal06 的衰减设置：% X", header)
+	}
+	if state := c.GetState(); state.OutputLocked || state.Special.LastSource != 0 || len(state.Special.PendingStarts) != 0 {
+		t.Fatalf("衰减设置失败后不应登记启动：%+v", state.Special)
 	}
 }
 
@@ -298,6 +396,9 @@ func TestSignal05AndSignal06CanRunTogetherAndStopIndependently(t *testing.T) {
 	} {
 		if err := controller.StartSpecial(request); err != nil {
 			t.Fatal(err)
+		}
+		if request.Source == 6 {
+			expectSignal6Attenuation(t, device, 5)
 		}
 		frame := readDeviceFrame(t, device)
 		if int(frame.Address) != request.Source || frame.Function != 0x31 {
@@ -713,6 +814,7 @@ func TestTimedOutputWaitsForStopAck(t *testing.T) {
 	if err := controller.StartSpecial(SpecialRequest{Source: 6, Mode: 0x33, DurationSeconds: 10, CenterMHz: 4500}); err != nil {
 		t.Fatal(err)
 	}
+	expectSignal6Attenuation(t, device, 5)
 	command := readDeviceFrame(t, device)
 	if command.Address != 6 || command.Function != 0x33 || protocol.Hex(command.Params) != "00 11 94" {
 		t.Fatalf("定时输出报文错误: %s", command.Hex())
@@ -762,13 +864,17 @@ func TestRapidSpecialStartsKeepTheirOwnDurationAndPA(t *testing.T) {
 	defer device.Close()
 	readDeviceFrame(t, device)
 	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
-	for _, request := range []SpecialRequest{
-		{Source: 6, Mode: 0x33, DurationSeconds: 60, CenterMHz: 1500},
-		{Source: 6, Mode: 0x33, DurationSeconds: 10, CenterMHz: 4500},
+	for _, tc := range []struct {
+		centerMHz, seconds, wantDB int
+	}{
+		{1500, 60, 20},
+		{4500, 10, 5},
 	} {
+		request := SpecialRequest{Source: 6, Mode: 0x33, DurationSeconds: tc.seconds, CenterMHz: tc.centerMHz}
 		if err := controller.StartSpecial(request); err != nil {
 			t.Fatal(err)
 		}
+		expectSignal6Attenuation(t, device, tc.wantDB)
 		readDeviceFrame(t, device)
 	}
 	writeDeviceFrame(t, device, 6, 0x33, nil)

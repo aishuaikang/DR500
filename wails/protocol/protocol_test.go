@@ -187,6 +187,34 @@ func TestStreamParserRecoversAfterInvalidChecksum(t *testing.T) {
 	}
 }
 
+func TestSignal06StartupPresets(t *testing.T) {
+	const twentyDB = "7E 15 06 90 00 04 00 00 4E 20 E3 7F"
+	const fiveDB = "7E 15 06 90 00 04 00 00 13 88 B6 7F"
+	for _, tc := range []struct {
+		lowMHz, highMHz, pa, db int
+		frame                   string
+	}{
+		{300, 999, 1, 20, twentyDB},
+		{1000, 1999, 2, 20, twentyDB},
+		{2000, 3999, 3, 20, twentyDB},
+		{4000, 5999, 4, 5, fiveDB},
+	} {
+		for _, mhz := range []int{tc.lowMHz, tc.highMHz} {
+			pa, band, err := Signal6RouteForFrequency(mhz)
+			if err != nil || pa != tc.pa || band.StartupAttenuationDB != tc.db {
+				t.Fatalf("%d MHz route = %d, %+v, %v", mhz, pa, band, err)
+			}
+			frame, err := BuildFrame(6, 0x90, band.StartupAttenuationPayload(), 0)
+			if err != nil || Hex(frame) != tc.frame {
+				t.Fatalf("%d MHz attenuation = %s, %v", mhz, Hex(frame), err)
+			}
+		}
+	}
+	if SpecialBands()[4].StartupAttenuationPayload() != nil {
+		t.Fatal("unexpected Signal05 startup attenuation")
+	}
+}
+
 func TestExternalRoutingAndCommandValues(t *testing.T) {
 	if source, err := ChooseExternalSource([]int{300}, 0); err != nil || source != 6 {
 		t.Fatalf("300 MHz should route to Signal06, got source %d and error %v", source, err)

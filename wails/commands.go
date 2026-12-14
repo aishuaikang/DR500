@@ -284,8 +284,9 @@ func (c *Controller) PreviewSpecial(request SpecialRequest) SpecialPreview {
 	if source == 5 {
 		route = "功放4（6～8GHz）"
 	} else {
-		pa, _ := protocol.Signal6PAForFrequency(frequencies[0])
+		pa, band, _ := protocol.Signal6RouteForFrequency(frequencies[0])
 		route = []string{"", "功放1（0～1GHz）", "功放2（1～2GHz）", "功放3（2～4GHz）", "功放4（4～6GHz）"}[pa]
+		route += fmt.Sprintf("，启动前自动设置衰减为 %d dB", band.StartupAttenuationDB)
 	}
 	preview.RouteHint = fmt.Sprintf("Signal%02d 将使用%s。", source, route)
 	if source == 5 {
@@ -359,13 +360,22 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 	if err != nil {
 		return c.reportError(err)
 	}
+	pa := 4
+	if source == 6 {
+		// 频点已校验为同一功放频段。每次启动只发一次衰减，两帧共用 commandMu。
+		var band protocol.SourceBand
+		pa, band, err = protocol.Signal6RouteForFrequency(frequencies[0])
+		if err != nil {
+			return c.reportError(err)
+		}
+		label := fmt.Sprintf("Signal06 启动前自动衰减=%d dB", band.StartupAttenuationDB)
+		if err := c.sendCommand(source, 0x90, band.StartupAttenuationPayload(), label); err != nil {
+			return err
+		}
+	}
 	description += fmt.Sprintf(" 本机定时=%d秒", request.DurationSeconds)
 	if err := c.sendCommand(source, request.Mode, payload, description); err != nil {
 		return err
-	}
-	pa := 4
-	if source == 6 {
-		pa, _ = protocol.Signal6PAForFrequency(frequencies[0])
 	}
 	c.mu.Lock()
 	c.state.Special.LastSource = source

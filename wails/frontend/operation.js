@@ -11,7 +11,7 @@ import { createPointEditor, DEFAULT_BANDWIDTH } from "./point-editor.js";
 import { createCombPreview } from "./comb-preview.js";
 import { NARROW_SETTLE_MS, startConfiguredOutput } from "./frequency-ack.js";
 
-import { COMB_MODE, NOISE_FM_MODE, SPECIAL_SOURCES, createBands, hasEditableOffset, selectedBands, sourceName, specialRequest, toggleBand } from "./output-bands.js";
+import { COMB_MODE, NOISE_FM_MODE, SPECIAL_SOURCES, createBands, hasEditableOffset, selectedBands, sourceName, specialBandHint, specialRequest, toggleBand } from "./output-bands.js";
 
 const element = (id) => document.getElementById(id);
 const combPreview = createCombPreview(element("comb-preview"));
@@ -79,9 +79,6 @@ function renderBandOptions() {
   const noise = isNoiseFM();
   const options = !waveform() || noise ? [] : bands.special;
   element("no-waveform").hidden = !!waveform();
-  element("band-hint").textContent = noise
-    ? `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
-    : waveform() ? "仅可单选　·　单位 MHz" : "";
   const group = element("band-group");
   group.hidden = !options.length;
 
@@ -212,7 +209,11 @@ function renderFields() {
   const mode = waveform();
   const multi = mode === COMB_MODE;
   const noise = isNoiseFM();
-  const count = activeBands().length;
+  const active = activeBands();
+  const count = active.length;
+  element("band-hint").textContent = noise
+    ? `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
+    : mode ? specialBandHint(active[0]) : "";
   const settings = element("frequency-settings");
   settings.hidden = noise || !count;
   settings.classList.toggle("setting-group--comb", multi);

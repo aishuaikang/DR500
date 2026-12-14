@@ -64,6 +64,7 @@ from signal_control_protocol import (
     parse_bandwidth_list,
     parse_frequency_list,
     parse_pa_status_payload,
+    signal6_startup_settings,
     validate_external_frequencies,
 )
 
@@ -474,7 +475,7 @@ class MainWindow(QMainWindow):
         self.special_source_combo = QComboBox()
         self.special_source_combo.addItem("自动选择（推荐）", 0)
         self.special_source_combo.addItem("Signal05 · 6000～8000MHz · 功放4", 5)
-        self.special_source_combo.addItem("Signal06 · 300～6000MHz · 全局独占", 6)
+        self.special_source_combo.addItem("Signal06 · 300～5999MHz · 全局独占", 6)
         self.special_mode_combo = QComboBox()
         self.special_mode_combo.addItem("单音 0x31", 0x31)
         self.special_mode_combo.addItem("双音 0x32", 0x32)
@@ -520,7 +521,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.offset_label, self.offset_spin)
         form.addRow(self.multi_label, self.multi_frequency_edit)
         form.addRow(self.multi_bandwidth_label, bandwidth_row)
-        form.addRow("衰减值：", self.attenuation_spin)
+        form.addRow("手动衰减：", self.attenuation_spin)
         layout.addLayout(form)
 
         self.route_hint_label = QLabel()
@@ -528,19 +529,19 @@ class MainWindow(QMainWindow):
         self.route_hint_label.setObjectName("hintLabel")
         layout.addWidget(self.route_hint_label)
 
-        start_button = QPushButton("启动输出")
+        self.special_start_button = QPushButton("启动输出")
         stop_button = QPushButton("关闭当前输出")
         stop5_button = QPushButton("恢复关闭 Signal05")
         stop6_button = QPushButton("恢复关闭 Signal06")
         attenuation_button = QPushButton("设置衰减")
         status_button = QPushButton("查询功放状态")
-        start_button.setProperty("role", "success")
+        self.special_start_button.setProperty("role", "success")
         stop_button.setProperty("role", "danger")
         stop5_button.setProperty("role", "danger")
         stop6_button.setProperty("role", "danger")
         attenuation_button.setProperty("role", "primary")
         status_button.setProperty("role", "primary")
-        start_button.clicked.connect(self._start_special_output)
+        self.special_start_button.clicked.connect(self._start_special_output)
         stop_button.clicked.connect(self._stop_current_special)
         stop5_button.clicked.connect(lambda: self._stop_special_source(5))
         stop6_button.clicked.connect(lambda: self._stop_special_source(6))
@@ -550,7 +551,7 @@ class MainWindow(QMainWindow):
         command_grid = QGridLayout()
         command_grid.setHorizontalSpacing(8)
         command_grid.setVerticalSpacing(7)
-        command_grid.addWidget(start_button, 0, 0)
+        command_grid.addWidget(self.special_start_button, 0, 0)
         command_grid.addWidget(stop_button, 0, 1)
         command_grid.addWidget(attenuation_button, 1, 0)
         command_grid.addWidget(status_button, 1, 1)
@@ -921,19 +922,6 @@ class MainWindow(QMainWindow):
         validate_external_frequencies(source, frequencies)
         return source, frequencies
 
-    @staticmethod
-    def _special_pa_for(source: int, frequencies: list[int]) -> int:
-        if source == 5:
-            return 4
-        first = frequencies[0]
-        if first < 1000:
-            return 1
-        if first < 2000:
-            return 2
-        if first < 4000:
-            return 3
-        return 4
-
     def _fill_comb_bandwidth(self, index: int) -> None:
         value = self.multi_bandwidth_combo.itemData(index)
         if value is None:
@@ -979,6 +967,12 @@ class MainWindow(QMainWindow):
                 description = f"Signal{source:02d} GFSK 中心={frequencies[0]}MHz"
                 if source == 5:
                     description += f"（下发中心={command_frequencies[0]}MHz）"
+            pa = 4
+            if source == 6:
+                # 所有频点已校验为同一功放频段，每次启动只设置一次衰减。
+                pa, db, attenuation = signal6_startup_settings(frequencies[0])
+                if not self._send_command(source, 0x90, attenuation, f"Signal06 启动前自动衰减={db} dB"):
+                    return
         except ProtocolError as exc:
             self._show_error(str(exc))
             return
@@ -987,7 +981,7 @@ class MainWindow(QMainWindow):
             self.last_special_source = source
             self.last_special_function = function
             self.pending_special_replies[source, function] = time.monotonic() + 8
-            self.last_special_pa = self._special_pa_for(source, frequencies)
+            self.last_special_pa = pa
             self.special_status_label.setText(f"当前输出：等待Signal{source:02d}应答")
             self.special_status_label.setStyleSheet("color:#d17b00;font-weight:600")
 
@@ -1085,22 +1079,13 @@ class MainWindow(QMainWindow):
             if self._special_mode() == 0x28:
                 parse_bandwidth_list(self.multi_bandwidth_edit.text(), len(frequencies))
             if source == 5:
-                route = "功放4（6～8GHz）"
-            else:
-                first = frequencies[0]
-                if first < 1000:
-                    route = "功放1（0～1GHz）"
-                elif first < 2000:
-                    route = "功放2（1～2GHz）"
-                elif first < 4000:
-                    route = "功放3（2～4GHz）"
-                else:
-                    route = "功放4（4～6GHz）"
-            text = f"预计路由：Signal{source:02d} → {route}"
-            if source == 5:
+                text = "预计路由：Signal05 → 功放4（6～8GHz）"
                 text += "。界面填写实际6～8GHz输出频率，下发前自动减去5GHz。"
             else:
-                text += "。Signal06启动后全局独占，其他信号链路必须先关闭。"
+                pa, db, _ = signal6_startup_settings(frequencies[0])
+                band = ("300～999MHz", "1～2GHz", "2～4GHz", "4～6GHz")[pa - 1]
+                text = f"预计路由：Signal06 → 功放{pa}（{band}），全局独占。\n"
+                text += f"请先关闭其他信号链路。启动前自动设置衰减为 {db} dB。"
             self.route_hint_label.setText(text)
             self.route_hint_label.setStyleSheet("")
         except ProtocolError as exc:

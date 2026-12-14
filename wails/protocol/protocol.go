@@ -62,16 +62,18 @@ var LegacyBands = map[int]Band{
 }
 
 type SourceBand struct {
-	Source  int `json:"source"`
-	LowMHz  int `json:"lowMHz"`
-	HighMHz int `json:"highMHz"`
+	Source               int `json:"source"`
+	LowMHz               int `json:"lowMHz"`
+	HighMHz              int `json:"highMHz"`
+	StartupAttenuationDB int `json:"startupAttenuationDB,omitempty"`
 }
 
 // SpecialBands is ordered by the four Signal06 routes, then Signal05.
 func SpecialBands() [5]SourceBand {
 	return [5]SourceBand{
-		{6, 300, 999}, {6, 1000, 1999}, {6, 2000, 3999}, {6, 4000, 5999},
-		{5, 6000, 8000},
+		{6, 300, 999, 20}, {6, 1000, 1999, 20}, {6, 2000, 3999, 20},
+		{6, 4000, 5999, 5},
+		{5, 6000, 8000, 0},
 	}
 }
 
@@ -398,13 +400,19 @@ func NarrowbandPayload(entries []NarrowbandEntry) ([]byte, error) {
 	return data, nil
 }
 
-func Signal6PAForFrequency(frequencyMHz int) (int, error) {
+// Signal6RouteForFrequency resolves the amplifier and its startup preset together.
+func Signal6RouteForFrequency(frequencyMHz int) (int, SourceBand, error) {
 	for index, band := range SpecialBands() {
 		if band.Source == 6 && frequencyMHz >= band.LowMHz && frequencyMHz <= band.HighMHz {
-			return index + 1, nil
+			return index + 1, band, nil
 		}
 	}
-	return 0, fmt.Errorf("Signal06频率必须满足300～5999MHz")
+	return 0, SourceBand{}, fmt.Errorf("Signal06频率必须满足300～5999MHz")
+}
+
+func Signal6PAForFrequency(frequencyMHz int) (int, error) {
+	pa, _, err := Signal6RouteForFrequency(frequencyMHz)
+	return pa, err
 }
 
 func ValidateExternalFrequencies(source int, frequenciesMHz []int) error {
@@ -588,12 +596,25 @@ func ExternalClosePayload() []byte {
 	return []byte{0x01, 0x00}
 }
 
+// StartupAttenuationPayload encodes the band's preset independently of the
+// 10–40 dB manual range. Signal05 has no startup preset.
+func (band SourceBand) StartupAttenuationPayload() []byte {
+	if band.StartupAttenuationDB == 0 {
+		return nil
+	}
+	return encodeAttenuationDB(float64(band.StartupAttenuationDB))
+}
+
 func AttenuationPayloadDB(dbValue float64) ([]byte, error) {
 	if !(dbValue >= 10 && dbValue <= 40) {
 		return nil, fmt.Errorf("衰减值必须在10～40dB之间")
 	}
+	return encodeAttenuationDB(dbValue), nil
+}
+
+func encodeAttenuationDB(dbValue float64) []byte {
 	scaled := uint32(math.RoundToEven(dbValue * 1000))
-	return []byte{byte(scaled >> 24), byte(scaled >> 16), byte(scaled >> 8), byte(scaled)}, nil
+	return []byte{byte(scaled >> 24), byte(scaled >> 16), byte(scaled >> 8), byte(scaled)}
 }
 
 func splitList(text string) []string {
