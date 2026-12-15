@@ -190,22 +190,22 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 		return state.Narrow[0].Status == "打开" && state.Narrow[1].Status == "关闭"
 	})
 	if err := controller.StartSpecial(SpecialRequest{
-		Source: 5, Mode: 0x28, FrequenciesText: "6500, 7000", BandwidthsText: "10, 20", DurationSeconds: 60,
+		Source: 5, Mode: 0x28, FrequenciesText: "6500, 6520", BandwidthsText: "2, 1", DurationSeconds: 60,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	command = readDeviceFrame(t, device)
-	if command.Address != 5 || command.Function != 0x28 || protocol.Hex(command.Params) != "01 00 02 05 DC 0A 07 D0 14" {
+	if command.Address != 5 || command.Function != 0x28 || protocol.Hex(command.Params) != "01 00 02 05 DC 02 05 F0 01" {
 		t.Fatalf("Signal05 多频报文错误: %s", command.Hex())
 	}
 	if err := controller.StartSpecial(SpecialRequest{
-		Source: 6, Mode: 0x28, FrequenciesText: "4100, 4200", Bandwidth: 10, DurationSeconds: 60,
+		Source: 6, Mode: 0x28, FrequenciesText: "4100, 4120", Bandwidth: 2, DurationSeconds: 60,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	expectSignal6Attenuation(t, device, 1)
 	command = readDeviceFrame(t, device)
-	if command.Address != 6 || command.Function != 0x28 || protocol.Hex(command.Params) != "01 00 02 10 04 0A 10 68 0A" {
+	if command.Address != 6 || command.Function != 0x28 || protocol.Hex(command.Params) != "01 00 02 10 04 02 10 18 02" {
 		t.Fatalf("Signal06 多频报文错误: %s", command.Hex())
 	}
 

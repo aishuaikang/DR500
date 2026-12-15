@@ -5,7 +5,7 @@ import unittest
 from signal_control_protocol import (
     LEGACY_BANDS, FrameStreamParser, ProtocolError, attenuation_payload_db, build_frame, decode_frame,
     external_multifrequency_payload, heartbeat_frame, legacy_frequency_payload,
-    parse_bandwidth_list, signal6_startup_settings,
+    parse_bandwidth_list, signal6_startup_settings, validate_comb_ranges,
 )
 
 
@@ -52,25 +52,55 @@ class DeviceProtocolTest(unittest.TestCase):
         for db, value in ((10, 10000), (12.345, 12345), (40, 40000)):
             self.assertEqual(attenuation_payload_db(db), value.to_bytes(4, "big"))
 
-    def test_comb_bandwidth_consistency(self):
-        frequencies = [1000, 1200, 1400, 1600, 1800]
-        for values in ([8], [8] * 5, [16, 16], [1, 2, 4, 6, 12], [20, 40]):
+    def test_comb_single_point_bandwidths(self):
+        frequencies = [1500, 1510, 1520]
+        for values in ([8], [1, 2, 4, 6]):
             with self.subTest(values=values):
                 text = ",".join(map(str, values))
                 self.assertEqual(parse_bandwidth_list(text, len(values)), values)
-                payload = external_multifrequency_payload(frequencies[:len(values)], values)
-                self.assertEqual(payload[5::3], bytes(values))
-        for value in (8, 16):
-            payload = external_multifrequency_payload(frequencies, value)
-            self.assertEqual(payload[5::3], bytes([value] * len(frequencies)))
 
-        error = "梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致"
-        for values in ([8, 4], [4, 8, 4], [12, 16], [16, 16, 2], [8, 16]):
+        for values in ([8, 4], [8, 8], [4, 8, 4]):
             with self.subTest(values=values):
+                error = "梳状谱选择 20 MHz 时只能设置一个频点"
                 with self.assertRaisesRegex(ProtocolError, error):
                     parse_bandwidth_list(",".join(map(str, values)), len(values))
                 with self.assertRaisesRegex(ProtocolError, error):
                     external_multifrequency_payload(frequencies[:len(values)], values)
+
+    def test_comb_span_includes_both_sidebands(self):
+        for frequencies, bandwidths, span in (
+            ([1500, 1520, 1530, 1540], 2, "50"),
+            ([1533, 1500], [2, 1], "40.5"),
+        ):
+            with self.subTest(frequencies=frequencies, bandwidths=bandwidths):
+                with self.assertRaises(ProtocolError) as raised:
+                    external_multifrequency_payload(frequencies, bandwidths)
+                self.assertEqual(str(raised.exception), f"梳状谱总跨度不能超过 40 MHz，当前为 {span} MHz")
+
+        payload = external_multifrequency_payload([1520, 1530, 1500], 2)
+        self.assertEqual(payload[5::3], bytes([2, 2, 2]))
+
+    def test_comb_single_point_keeps_full_sidebands_without_span_limit(self):
+        for code, width in ((1, 2.5), (2, 5), (4, 10), (6, 15), (8, 20), (9, 22.5), (12, 30), (16, 40)):
+            with self.subTest(code=code):
+                self.assertEqual(parse_bandwidth_list(str(code), 1), [code])
+                self.assertEqual(validate_comb_ranges([1500], [code]), (1500 - width, 1500 + width))
+                expected = bytes.fromhex("01 00 01 05 DC") + bytes([code])
+                self.assertEqual(external_multifrequency_payload([1500], code), expected)
+                self.assertEqual(external_multifrequency_payload([1500], [code]), expected)
+        for code in (-1, 256):
+            with self.assertRaises(ProtocolError):
+                external_multifrequency_payload([1500], code)
+
+    def test_comb_wide_settings_still_forbid_a_second_point(self):
+        for code in (8, 9, 12, 16):
+            for values in ([2, code], [code, 8], [code, code]):
+                with self.subTest(values=values):
+                    reason = f"选择 {code * 2.5:g} MHz 时只能设置一个频点"
+                    with self.assertRaisesRegex(ProtocolError, reason):
+                        parse_bandwidth_list(",".join(map(str, values)), 2)
+                    with self.assertRaisesRegex(ProtocolError, reason):
+                        external_multifrequency_payload([1500, 1540], values)
 
     def test_comb_range_overlap(self):
         for frequencies, bandwidths, rows in (
@@ -87,6 +117,9 @@ class DeviceProtocolTest(unittest.TestCase):
             ([7020, 7000], [4, 4]),
             ([7000, 7013], [1, 4]),
             ([7000, 7005], [1, 1]),
+            ([1500], [8]),
+            ([1532, 1500], [2, 1]),
+            ([1500, 1508, 1516, 1524, 1532], [1, 2, 1, 2, 1]),
         ):
             with self.subTest(frequencies=frequencies, bandwidths=bandwidths):
                 payload = external_multifrequency_payload(frequencies, bandwidths)

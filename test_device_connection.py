@@ -16,6 +16,7 @@ from SignalControlHost import MainWindow
 from signal_control_protocol import build_frame
 from test_device_protocol import (
     HEARTBEAT, HEARTBEAT_REPLY, SIGNAL06_ATTENUATION_1_DB, SIGNAL06_ATTENUATION_5_DB,
+    SIGNAL06_ATTENUATION_10_DB,
     VERSION_QUERY, VERSION_REPLY,
 )
 
@@ -207,36 +208,53 @@ class DeviceConnectionTests(unittest.TestCase):
         w = self.window
         w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(0x28))
         for preferred, frequencies, source, points in (
-            (6, "4100, 4200", 6, "10 04 02 10 68 06"),
-            (5, "6500, 7000", 5, "05 DC 02 07 D0 06"),
-            (0, "4100, 4200", 6, "10 04 02 10 68 06"),
+            (6, "4100, 4120", 6, "10 04 02 10 18 01"),
+            (5, "6500, 6520", 5, "05 DC 02 05 F0 01"),
+            (0, "4100, 4120", 6, "10 04 02 10 18 01"),
         ):
             with self.subTest(preferred=preferred):
                 w.special_source_combo.setCurrentIndex(w.special_source_combo.findData(preferred))
                 w.multi_frequency_edit.setText(frequencies)
                 self.assertFalse(w.multi_bandwidth_edit.isHidden())
-                w.multi_bandwidth_edit.setText("2, 6")
+                w.multi_bandwidth_edit.setText("2, 1")
                 w._start_special_output()
                 if source == 6:
                     self.expect_request(self.device, SIGNAL06_ATTENUATION_1_DB)
                 self.expect_request(self.device, build_frame(source, 0x28, bytes.fromhex("01 00 02 " + points)))
 
+    def test_comb_span_blocks_start_until_corrected(self):
+        w = self.window
+        w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(0x28))
+        self.assertNotIn("参数提示", w.route_hint_label.text())
+        w.multi_frequency_edit.setText("1500 1520 1530 1540")
+        w.multi_bandwidth_edit.setText("2 2 2 2")
+        self.assertIn("梳状谱总跨度不能超过 40 MHz，当前为 50 MHz", w.route_hint_label.text())
+        self.assertFalse(w.special_start_button.isEnabled())
+        w.special_start_button.click()
+        w.multi_frequency_edit.setText("1500, 1520, 1530")
+        w.multi_bandwidth_edit.setText("2, 2, 2")
+        self.assertNotIn("参数提示", w.route_hint_label.text())
+        self.assertTrue(w.special_start_button.isEnabled())
+        w.special_start_button.click()
+        self.expect_request(self.device, SIGNAL06_ATTENUATION_10_DB)
+        self.expect_request(self.device, build_frame(6, 0x28, bytes.fromhex("01 00 03 05 DC 02 05 F0 02 05 FA 02")))
+
     def test_comb_group_widths_and_mixed_values(self):
         w = self.window
         w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(0x28))
         group = w.multi_bandwidth_combo
-        for value in (8, 16, 4):
+        self.assertEqual(w.multi_bandwidth_edit.text(), "2, 2")
+        self.assertEqual([group.itemData(i) for i in range(1, group.count())], [1, 2, 8, 16])
+        for value in (1, 2):
             group.setCurrentIndex(group.findData(value))
             self.assertEqual(w.multi_bandwidth_edit.text(), f"{value}, {value}")
         w.multi_bandwidth_edit.setText("8")
         w.multi_bandwidth_edit.editingFinished.emit()
-        self.assertEqual(w.multi_bandwidth_edit.text(), "8, 8")
+        self.assertEqual(w.multi_bandwidth_edit.text(), "8")
+        self.assertIn("20 MHz 时只能设置一个频点", w.route_hint_label.text())
         w.multi_frequency_edit.setText("4100, 4200, 4300")
-        self.assertEqual(w.multi_bandwidth_edit.text(), "8, 8, 8")
-        w._start_special_output()
-        self.expect_request(self.device, SIGNAL06_ATTENUATION_1_DB)
-        self.expect_request(self.device, build_frame(6, 0x28, bytes.fromhex("01 00 03 10 04 08 10 68 08 10 CC 08")))
-        for invalid in ("8, 16, 8", "6, 16, 6", "1, 2"):
+        self.assertEqual(w.multi_bandwidth_edit.text(), "8")
+        for invalid in ("8, 8, 8", "8, 16, 8", "6, 16, 6", "1, 2"):
             w.multi_bandwidth_edit.setText(invalid)
             with patch.object(w, "_show_error") as error, patch.object(w, "_send_command") as send:
                 w._start_special_output()
@@ -246,6 +264,61 @@ class DeviceConnectionTests(unittest.TestCase):
         w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(0x31))
         self.assertTrue(w.multi_bandwidth_edit.isHidden())
         self.assertTrue(group.isHidden())
+
+    def test_comb_removed_widths_require_reselection(self):
+        w = self.window
+        w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(0x28))
+        group = w.multi_bandwidth_combo
+        for code in (4, 6, 12):
+            for frequencies, text in (("1500", str(code)), ("6500, 6510", f"1, {code}")):
+                with self.subTest(code=code, frequencies=frequencies):
+                    w.multi_frequency_edit.setText(frequencies)
+                    w.multi_bandwidth_edit.setText(text)
+                    self.assertFalse(w.special_start_button.isEnabled())
+                    self.assertEqual(w.multi_bandwidth_edit.text(), text)
+                    self.assertIn(f"协议值 {code} 不可用，请重新选择带宽", w.route_hint_label.text())
+                    with patch.object(w, "_show_error") as error, patch.object(w, "_send_command") as send:
+                        w._start_special_output()
+                        send.assert_not_called()
+                        error.assert_called_once()
+                        self.assertIn(error.call_args.args[0], w.route_hint_label.text())
+                    group.setCurrentIndex(group.findData(2))
+                    self.assertTrue(w.special_start_button.isEnabled())
+                    self.assertEqual(w.multi_frequency_edit.text(), frequencies)
+
+    def test_comb_single_point_selection_preserves_width_code(self):
+        w = self.window
+        w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(0x28))
+        group = w.multi_bandwidth_combo
+        self.assertIn("单侧带宽", w.multi_bandwidth_label.text())
+        for code, span, edges in ((8, 40, "1480–1520"), (16, 80, "1460–1540")):
+            with self.subTest(code=code):
+                option = group.model().item(group.findData(code))
+                self.assertFalse(option.isEnabled())
+                w.multi_frequency_edit.setText("1500")
+                self.assertTrue(option.isEnabled())
+                group.setCurrentIndex(group.findData(code))
+                self.assertEqual(w.multi_bandwidth_edit.text(), str(code))
+                hint = w.route_hint_label.text()
+                self.assertIn(edges, hint)
+                self.assertIn(f"总跨度 {span} MHz", hint)
+                self.assertIn("仅限单点", hint)
+                self.assertNotRegex(hint, "上限|剩余|超出")
+                self.assertTrue(w.special_start_button.isEnabled())
+                w.special_start_button.click()
+                self.expect_request(self.device, SIGNAL06_ATTENUATION_10_DB)
+                self.expect_request(self.device, build_frame(6, 0x28, bytes.fromhex("01 00 01 05 DC") + bytes([code])))
+                w.multi_frequency_edit.setText("1500, 1540")
+                self.assertEqual(w.multi_bandwidth_edit.text(), str(code))
+                self.assertFalse(w.special_start_button.isEnabled())
+                self.assertIn("只能设置一个频点", w.route_hint_label.text())
+                self.assertFalse(option.isEnabled())
+        w.multi_frequency_edit.setText("1500")
+        group.setCurrentIndex(group.findData(2))
+        self.assertNotIn("剩余", w.route_hint_label.text())
+        w.multi_frequency_edit.setText("1500, 1510")
+        group.setCurrentIndex(group.findData(2))
+        self.assertIn("剩余 20 MHz", w.route_hint_label.text())
 
     def test_only_dual_tone_uses_the_offset_draft(self):
         w = self.window

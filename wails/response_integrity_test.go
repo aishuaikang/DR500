@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -189,7 +190,7 @@ func TestFrequencyLogUsesCommandContext(t *testing.T) {
 func TestSignal05HostTimingAndFrequencyConversion(t *testing.T) {
 	c, device := localController(t)
 	for _, mode := range []int{0x31, 0x32, 0x33, 0x28} {
-		req := SpecialRequest{Source: 5, Mode: mode, CenterMHz: 7000, FrequenciesText: "7000", BandwidthsText: "10", DurationSeconds: 60}
+		req := SpecialRequest{Source: 5, Mode: mode, CenterMHz: 7000, FrequenciesText: "7000", BandwidthsText: "8", DurationSeconds: 60}
 		if err := c.StartSpecial(req); err != nil {
 			t.Fatal(err)
 		}
@@ -207,22 +208,111 @@ func TestSignal05HostTimingAndFrequencyConversion(t *testing.T) {
 	}
 }
 
+func TestCombSpanRejectedBeforeSending(t *testing.T) {
+	c, device := localController(t)
+	const want = "梳状谱总跨度不能超过 40 MHz，当前为 50 MHz"
+	for _, req := range []SpecialRequest{
+		{Mode: 0x28, FrequenciesText: "1500 1520 1530 1540", BandwidthsText: "2 2 2 2", DurationSeconds: 60},
+		{Mode: 0x28, Source: 5, FrequenciesText: "6540,6500", BandwidthsText: "2,2", DurationSeconds: 60},
+		{Mode: 0x28, Source: 6, FrequenciesText: "1500,1540", Bandwidth: 2, DurationSeconds: 60},
+	} {
+		if preview := c.PreviewSpecial(req); preview.Error != want {
+			t.Errorf("预览未提示超限：%+v", preview)
+		}
+		if err := c.StartSpecial(req); err == nil || err.Error() != want {
+			t.Errorf("应拒绝超限的梳状谱：%v", err)
+		}
+	}
+	expectOutputQuiet(t, device, 30*time.Millisecond)
+}
+
+func TestRemovedCombBandwidthsRejectedBeforeSending(t *testing.T) {
+	c, device := localController(t)
+	for _, code := range []int{4, 6, 12} {
+		width := strconv.Itoa(code)
+		for _, req := range []SpecialRequest{
+			{Source: 5, FrequenciesText: "6500", BandwidthsText: width},
+			{Source: 6, FrequenciesText: "1500", BandwidthsText: width},
+			{Source: 5, FrequenciesText: "6500,6520", BandwidthsText: "2，" + width},
+			{Source: 6, FrequenciesText: "1500,1520", BandwidthsText: width + ";2", Bandwidth: 2},
+			{Source: 6, FrequenciesText: "1500", Bandwidth: code},
+			{FrequenciesText: "1500,1520", Bandwidth: code},
+		} {
+			req.Mode, req.DurationSeconds = 0x28, 60
+			preview := c.PreviewSpecial(req)
+			if !strings.Contains(preview.Error, "重新选择") || strings.Contains(preview.Error, "只能设置一个频点") {
+				t.Errorf("已移除的档位应提示重选：%+v，预览为 %q", req, preview.Error)
+			}
+			if err := c.StartSpecial(req); err == nil || err.Error() != preview.Error {
+				t.Errorf("预览和启动应一致拒绝已移除的档位：%+v，错误为 %v", req, err)
+			}
+		}
+	}
+	expectOutputQuiet(t, device, 30*time.Millisecond)
+}
+
+func TestCombSinglePointHasNoSpanLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  SpecialRequest
+		code byte
+	}{
+		{"Signal05 20 MHz", SpecialRequest{Source: 5, FrequenciesText: "6500", BandwidthsText: "8"}, 8},
+		{"Signal05 40 MHz", SpecialRequest{Source: 5, FrequenciesText: "6500", BandwidthsText: "16"}, 16},
+		{"Signal06 40 MHz", SpecialRequest{Source: 6, FrequenciesText: "1500", BandwidthsText: "16"}, 16},
+		{"Signal06 legacy 20 MHz", SpecialRequest{Source: 6, FrequenciesText: "1500", Bandwidth: 8}, 8},
+		{"Signal06 legacy 40 MHz", SpecialRequest{Source: 6, FrequenciesText: "1500", Bandwidth: 16}, 16},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, device := localController(t)
+			req := tc.req
+			req.Mode, req.DurationSeconds = 0x28, 60
+			multi := req
+			multi.FrequenciesText += "," + req.FrequenciesText
+			if req.BandwidthsText != "" {
+				multi.BandwidthsText += ",2"
+			}
+			preview := c.PreviewSpecial(multi)
+			if !strings.Contains(preview.Error, "只能设置一个频点") {
+				t.Fatalf("多点预览未提示带宽限制：%+v", preview)
+			}
+			if err := c.StartSpecial(multi); err == nil || err.Error() != preview.Error {
+				t.Fatalf("多点启动应拒绝该档位：%v", err)
+			}
+			expectOutputQuiet(t, device, 30*time.Millisecond)
+			if preview := c.PreviewSpecial(req); preview.Error != "" {
+				t.Fatalf("单点预览误报：%+v", preview)
+			}
+			if err := c.StartSpecial(req); err != nil {
+				t.Fatal(err)
+			}
+			if req.Source == 6 {
+				expectSignal6Attenuation(t, device, 10)
+			}
+			got := readDeviceFrame(t, device)
+			if int(got.Address) != req.Source || got.Function != 0x28 || !slices.Equal(got.Params, []byte{1, 0, 1, 0x05, 0xDC, tc.code}) {
+				t.Fatalf("单点协议编码错误：%s", got.Hex())
+			}
+		})
+	}
+}
+
 func TestSignal06UsesEachCombBandwidth(t *testing.T) {
 	c, device := localController(t)
-	req := SpecialRequest{Mode: 0x28, FrequenciesText: "4100,4200", BandwidthsText: "6, 2", Bandwidth: 8, DurationSeconds: 60}
+	req := SpecialRequest{Mode: 0x28, FrequenciesText: "4100,4120", BandwidthsText: "1, 2", Bandwidth: 8, DurationSeconds: 60}
 	if preview := c.PreviewSpecial(req); preview.Error != "" || !preview.IndependentBandwidth {
 		t.Fatalf("Signal06 未启用逐点带宽：%+v", preview)
 	}
-	for _, bad := range []string{"8, 4", "6, 16", "6"} {
+	for _, bad := range []string{"8, 1", "2, 16", "1", "8, 8", "16,16"} {
 		req.BandwidthsText = bad
 		if err := c.StartSpecial(req); err == nil {
-			t.Fatalf("不应发送不一致的带宽列表 %q", bad)
+			t.Fatalf("不应发送无效的带宽列表 %q", bad)
 		}
 	}
 	for _, tc := range []struct{ widths, params string }{
-		{"6, 2", "01 00 02 10 04 06 10 68 02"},
-		{"8, 8", "01 00 02 10 04 08 10 68 08"},
-		{"16,16", "01 00 02 10 04 10 10 68 10"},
+		{"1, 2", "01 00 02 10 04 01 10 18 02"},
+		{"2, 1", "01 00 02 10 04 02 10 18 01"},
+		{"2, 2", "01 00 02 10 04 02 10 18 02"},
 	} {
 		req.BandwidthsText = tc.widths
 		if err := c.StartSpecial(req); err != nil {

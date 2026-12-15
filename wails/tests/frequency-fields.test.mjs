@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { integerError, noiseBandwidthError, frequencyError } from "../frontend/frequency-fields.js";
-import { BANDWIDTH_OPTIONS, DEFAULT_BANDWIDTH, pastePoints, POINT_LIMIT, syncPointBandwidths } from "../frontend/point-editor.js";
+import { BANDWIDTH_OPTIONS, DEFAULT_BANDWIDTH, pastePoints, POINT_LIMIT } from "../frontend/point-editor.js";
 
 test("噪声调频带宽至少 50 MHz，可覆盖整个通道", () => {
   const field = (value) => ({ value: String(value), min: 300, max: 999 });
@@ -38,50 +38,47 @@ test("取消带宽上限后，噪声调频截止频率仍不能越过通道边�
   }
 });
 
-test("带宽档位按文档换算，初始选择为 10 MHz", () => {
+test("梳状谱只提供四档单侧带宽，默认 5 MHz，协议值不重排", () => {
   assert.deepEqual(BANDWIDTH_OPTIONS.map(({ mhz, value }) => [mhz, Number(value)]), [
-    [2.5, 1], [5, 2], [10, 4], [15, 6], [20, 8], [30, 12], [40, 16],
+    [2.5, 1], [5, 2], [20, 8], [40, 16],
   ]);
-  assert.equal(DEFAULT_BANDWIDTH, "4");
+  assert.equal(DEFAULT_BANDWIDTH, "2");
 });
 
-test("梳状谱任一行选择 20 或 40 MHz 时整组同步，切回普通档后可以逐行修改", () => {
-  const frequencies = ["6500", "6600", "6700"];
-  const draft = (widths) => frequencies.map((frequencyMHz, i) => ({ frequencyMHz, bandwidth: widths[i] }));
-  let points = draft(["1", "4", "12"]);
-  function change(index, bandwidth, expected) {
-    points[index] = { ...points[index], bandwidth };
-    points = syncPointBandwidths(points, index);
-    assert.deepEqual(points, draft(expected));
+test("多点只允许 2.5 和 5 MHz，20 和 40 MHz 仅限单点", () => {
+  assert.deepEqual(BANDWIDTH_OPTIONS.filter((o) => !o.singleOnly).map((o) => o.mhz), [2.5, 5]);
+});
+
+test("旧档位不能通过批量粘贴扩散，保留原值等待重选", () => {
+  for (const bandwidth of ["4", "6", "12"]) {
+    const draft = [{ frequencyMHz: "1500", bandwidth }];
+    assert.throws(() => pastePoints(draft, 0, "1500 1510"), /重新选择带宽/);
+    assert.deepEqual(draft, [{ frequencyMHz: "1500", bandwidth }]);
   }
-  change(1, "8", ["8", "8", "8"]);
-  change(2, "16", ["16", "16", "16"]);
-  change(0, "8", ["8", "8", "8"]);
-  change(2, "6", ["6", "6", "6"]);
-  change(0, "1", ["1", "6", "6"]);
-  change(1, "12", ["1", "12", "6"]);
 });
 
-test("整组带宽在新增、粘贴和恢复草稿时保持一致，不改动原列表", () => {
+test("仅限单点的档位不允许批量粘贴，保留原有草稿", () => {
   for (const bandwidth of ["8", "16"]) {
     const first = { frequencyMHz: "6500", bandwidth };
-    const added = { frequencyMHz: "6600", bandwidth: DEFAULT_BANDWIDTH };
-    const points = syncPointBandwidths([first, added]);
-    assert.deepEqual(points, [first, { ...added, bandwidth }]);
-    assert.equal(added.bandwidth, DEFAULT_BANDWIDTH);
-    const pasted = pastePoints(points, 1, "6700, 6800, 6900, 7000");
-    assert.deepEqual(pasted.map((point) => point.bandwidth), Array(POINT_LIMIT).fill(bandwidth));
-    assert.deepEqual(syncPointBandwidths(pasted), pasted);
+    assert.throws(() => pastePoints([first], 0, "6500, 6510"), /只能设置一个频点/);
+    assert.deepEqual(first, { frequencyMHz: "6500", bandwidth });
   }
 });
 
-test("批量粘贴保留普通带宽，新增行用默认档位，错误或数量过多不部分写入", () => {
+test("先选 5 MHz 再粘贴四个频点，新增行沿用统一带宽", () => {
+  const first = { frequencyMHz: "1500", bandwidth: "2" };
+  const pasted = pastePoints([first], 0, "1500 1520 1530 1540");
+  assert.deepEqual(pasted.map((p) => p.bandwidth), ["2", "2", "2", "2"]);
+  assert.deepEqual(pasted.map((p) => p.frequencyMHz), ["1500", "1520", "1530", "1540"]);
+});
+
+test("批量粘贴保留混合带宽，新增行用默认档位，错误或数量过多不部分写入", () => {
   const first = { frequencyMHz: "6500", bandwidth: "1" };
-  const second = { frequencyMHz: "6700", bandwidth: "12" };
+  const second = { frequencyMHz: "6700", bandwidth: "2" };
   const points = [first, second];
   assert.deepEqual(pastePoints(points, 1, "6900，7000; 7100\n7200"), [
-    first, { frequencyMHz: "6900", bandwidth: "12" },
-    ...["7000", "7100", "7200"].map((frequencyMHz) => ({ frequencyMHz, bandwidth: "4" })),
+    first, { frequencyMHz: "6900", bandwidth: "2" },
+    ...["7000", "7100", "7200"].map((frequencyMHz) => ({ frequencyMHz, bandwidth: "2" })),
   ]);
   assert.equal(pastePoints(points, 0, "6000"), null);
   const full = Array(POINT_LIMIT).fill("6500").join(",");

@@ -71,17 +71,17 @@ test("噪声调频支持四路多选，保留与其他波形相互独立的选�
 
 test("提交只包含所选波形需要的字段，两路梳状谱均按频点顺序提交带宽", () => {
   const draft = {centerMHz: "6500", points: [
-    {frequencyMHz: "6500", bandwidth: "4"}, {frequencyMHz: "6700", bandwidth: "6"},
+    {frequencyMHz: "6500", bandwidth: "1"}, {frequencyMHz: "6520", bandwidth: "2"},
   ]};
   const request = (mode) => specialRequest(mode, bands.special[4], draft, "60", "123");
   assert.deepEqual(request(49), {source:5,mode:49,centerMHz:6500,durationSeconds:60,offsetKHz:0});
   assert.deepEqual(request(50), {source:5,mode:50,centerMHz:6500,durationSeconds:60,offsetKHz:123});
   assert.deepEqual(request(51), {source:5,mode:51,centerMHz:6500,durationSeconds:60});
-  assert.deepEqual(request(40), {source:5,mode:40,durationSeconds:60,frequenciesText:"6500, 6700",bandwidthsText:"4, 6"});
-  for (const widths of [["4", "6"], ["8", "8"], ["16", "16"]]) {
-    draft.points = [{frequencyMHz: "4500", bandwidth: widths[0]}, {frequencyMHz: "4700", bandwidth: widths[1]}];
+  assert.deepEqual(request(40), {source:5,mode:40,durationSeconds:60,frequenciesText:"6500, 6520",bandwidthsText:"1, 2"});
+  for (const widths of [["1", "2"], ["2", "1"], ["2", "2"]]) {
+    draft.points = [{frequencyMHz: "4500", bandwidth: widths[0]}, {frequencyMHz: "4520", bandwidth: widths[1]}];
     assert.deepEqual(specialRequest(40, bands.special[3], draft, "2", ""), {
-      source:6,mode:40,durationSeconds:2,frequenciesText:"4500, 4700",bandwidthsText:widths.join(", "),
+      source:6,mode:40,durationSeconds:2,frequenciesText:"4500, 4520",bandwidthsText:widths.join(", "),
     });
   }
 });

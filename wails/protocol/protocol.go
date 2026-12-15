@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,6 +19,8 @@ const (
 	MaxParamLen                  = 248
 	MinNoiseBandwidthMHz         = 50
 	MaxCombPoints                = 5
+	MaxCombSpanMHz               = 40
+	combSpanStepMHz              = 5 // Each step adds 2.5 MHz on each side of the center.
 	Signal05UpconverterOffsetMHz = 5000
 )
 
@@ -501,33 +502,44 @@ func ChooseExternalSource(frequenciesMHz []int, preferred int) (int, error) {
 	return 0, fmt.Errorf("自动选择时频点不能跨越Signal05/Signal06的6000MHz边界")
 }
 
-func validateCombBandwidths(bandwidths []int) error {
-	// Each unit represents 2.5 MHz, so 20 and 40 MHz use values 8 and 16.
-	if !slices.Contains(bandwidths, 8) && !slices.Contains(bandwidths, 16) {
-		return nil
-	}
+func validateCombBandwidths(bandwidths []int, pointCount int) error {
+	widest := 0
 	for _, value := range bandwidths {
-		if value != bandwidths[0] {
-			return fmt.Errorf("梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致")
+		if value < 0 || value > 255 {
+			return fmt.Errorf("每个带宽协议值必须在0～255之间")
 		}
+		widest = max(widest, value)
+	}
+	span := widest * combSpanStepMHz
+	if pointCount > 1 && span >= MaxCombSpanMHz {
+		return fmt.Errorf("梳状谱选择 %g MHz 时只能设置一个频点", float64(span)/2)
 	}
 	return nil
 }
 
 func validateCombRanges(frequenciesMHz, bandwidths []int) error {
-	// Use half-MHz units for center ± bandwidth. Each bandwidth step is 2.5 MHz.
+	// Only multi-point combs have a combined span limit.
+	if len(frequenciesMHz) < 2 {
+		return nil
+	}
+	// In half-MHz units, the radius equals the full width in MHz.
 	bounds := func(i int) (int, int) {
-		center, width := 2*frequenciesMHz[i], 5*bandwidths[i]
+		center, width := 2*frequenciesMHz[i], combSpanStepMHz*bandwidths[i]
 		return center - width, center + width
 	}
+	left, right := bounds(0)
 	for i := range frequenciesMHz {
 		low, high := bounds(i)
+		left, right = min(left, low), max(right, high)
 		for j := i + 1; j < len(frequenciesMHz); j++ {
 			otherLow, otherHigh := bounds(j)
 			if max(low, otherLow) < min(high, otherHigh) {
 				return fmt.Errorf("梳状谱第 %d、%d 行频点范围重叠", i+1, j+1)
 			}
 		}
+	}
+	if span := right - left; span > 2*MaxCombSpanMHz {
+		return fmt.Errorf("梳状谱总跨度不能超过 %d MHz，当前为 %g MHz", MaxCombSpanMHz, float64(span)/2)
 	}
 	return nil
 }
@@ -548,7 +560,7 @@ func ExternalMultifrequencyPayloadWithDuration(frequenciesMHz, bandwidths []int,
 	if len(bandwidths) != len(frequenciesMHz) {
 		return nil, fmt.Errorf("每个频点必须有对应带宽")
 	}
-	if err := validateCombBandwidths(bandwidths); err != nil {
+	if err := validateCombBandwidths(bandwidths, len(frequenciesMHz)); err != nil {
 		return nil, err
 	}
 	data := []byte{0x01, duration, byte(len(frequenciesMHz))}
@@ -557,12 +569,8 @@ func ExternalMultifrequencyPayloadWithDuration(frequenciesMHz, bandwidths []int,
 		if err != nil {
 			return nil, err
 		}
-		bandwidth, err := checkedByte(bandwidths[index], "带宽")
-		if err != nil {
-			return nil, err
-		}
 		data = append(data, encoded...)
-		data = append(data, bandwidth)
+		data = append(data, byte(bandwidths[index]))
 	}
 	if err := validateCombRanges(frequenciesMHz, bandwidths); err != nil {
 		return nil, err
@@ -635,15 +643,8 @@ func encodeAttenuationDB(dbValue float64) []byte {
 }
 
 func splitList(text string) []string {
-	normalized := strings.NewReplacer("，", ",", ";", ",", "；", ",").Replace(text)
-	parts := strings.Split(normalized, ",")
-	values := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if value := strings.TrimSpace(part); value != "" {
-			values = append(values, value)
-		}
-	}
-	return values
+	normalized := strings.NewReplacer(",", " ", "，", " ", ";", " ", "；", " ").Replace(text)
+	return strings.Fields(normalized)
 }
 
 func ParseFrequencyList(text string) ([]int, error) {
@@ -658,33 +659,37 @@ func ParseFrequencyList(text string) ([]int, error) {
 	for index, part := range parts {
 		value, err := strconv.Atoi(part)
 		if err != nil {
-			return nil, fmt.Errorf("频点必须是用逗号分隔的整数MHz")
+			return nil, fmt.Errorf("频点须为整数 MHz，用逗号或空格分隔")
 		}
 		frequencies[index] = value
 	}
 	return frequencies, nil
 }
 
-func ParseBandwidthList(text string, expectedCount int) ([]int, error) {
+// ParseBandwidthCodes splits raw operator input before applying preset or span rules.
+func ParseBandwidthCodes(text string) ([]int, error) {
 	parts := splitList(text)
-	if len(parts) != expectedCount {
-		return nil, fmt.Errorf("带宽数量必须与频点数量一致（需要%d个）", expectedCount)
-	}
 	bandwidths := make([]int, len(parts))
 	for index, part := range parts {
 		value, err := strconv.Atoi(part)
 		if err != nil {
-			return nil, fmt.Errorf("带宽必须是用逗号分隔的整数")
+			return nil, fmt.Errorf("带宽须为整数协议值，用逗号或空格分隔")
 		}
 		bandwidths[index] = value
 	}
-	for _, value := range bandwidths {
-		if value < 0 || value > 255 {
-			return nil, fmt.Errorf("每个带宽协议值必须在0～255之间")
-		}
-	}
-	if err := validateCombBandwidths(bandwidths); err != nil {
+	return bandwidths, nil
+}
+
+func ParseBandwidthList(text string, expectedCount int) ([]int, error) {
+	bandwidths, err := ParseBandwidthCodes(text)
+	if err != nil {
 		return nil, err
+	}
+	if err := validateCombBandwidths(bandwidths, expectedCount); err != nil {
+		return nil, err
+	}
+	if len(bandwidths) != expectedCount {
+		return nil, fmt.Errorf("带宽数量必须与频点数量一致（需要%d个）", expectedCount)
 	}
 	return bandwidths, nil
 }

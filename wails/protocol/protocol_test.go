@@ -6,50 +6,50 @@ import (
 	"testing"
 )
 
-func TestCombBandwidthConsistency(t *testing.T) {
-	const wantError = "梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致"
-	frequencies := []int{1000, 1200, 1400, 1600, 1800}
+func TestCombSinglePointBandwidths(t *testing.T) {
+	const only20 = "梳状谱选择 20 MHz 时只能设置一个频点"
+	const only30 = "梳状谱选择 30 MHz 时只能设置一个频点"
+	const only40 = "梳状谱选择 40 MHz 时只能设置一个频点"
+	frequencies := []int{1500, 1510, 1520}
 	for _, tc := range []struct {
-		text   string
-		values []int
-		valid  bool
+		text    string
+		values  []int
+		wantErr string
 	}{
-		{"8", []int{8}, true},
-		{"8,8,8,8,8", []int{8, 8, 8, 8, 8}, true},
-		{"16,16", []int{16, 16}, true},
-		{"1,2,4,6,12", []int{1, 2, 4, 6, 12}, true},
-		{"20,40", []int{20, 40}, true}, // Raw protocol values, not MHz.
-		{"8,4", []int{8, 4}, false},
-		{"4,8,4", []int{4, 8, 4}, false},
-		{"12,16", []int{12, 16}, false},
-		{"16,16,2", []int{16, 16, 2}, false},
-		{"8,16", []int{8, 16}, false},
+		{"8", []int{8}, ""},
+		{"1,2,4,6", []int{1, 2, 4, 6}, ""},
+		{"9", []int{9}, ""},
+		{"12", []int{12}, ""},
+		{"16", []int{16}, ""},
+		{"2,12", []int{2, 12}, only30},
+		{"8,8", []int{8, 8}, only20},
+		{"8,4", []int{8, 4}, only20},
+		{"4,8,4", []int{4, 8, 4}, only20},
+		{"12,16", []int{12, 16}, only40},
+		{"16,16", []int{16, 16}, only40},
+		{"16,16,2", []int{16, 16, 2}, only40},
+		{"8,16", []int{8, 16}, only40},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			got, parseErr := ParseBandwidthList(tc.text, len(tc.values))
-			payload, buildErr := ExternalMultifrequencyPayload(frequencies[:len(tc.values)], tc.values)
-			if !tc.valid {
-				if parseErr == nil || parseErr.Error() != wantError || got != nil {
-					t.Errorf("parsed mixed bandwidths: %v, %v", got, parseErr)
-				}
-				if buildErr == nil || buildErr.Error() != wantError || payload != nil {
-					t.Errorf("encoded mixed bandwidths: %v, %v", payload, buildErr)
+			if tc.wantErr == "" {
+				if parseErr != nil || !reflect.DeepEqual(got, tc.values) {
+					t.Fatalf("parsed bandwidths: %v, %v", got, parseErr)
 				}
 				return
 			}
-			if parseErr != nil || !reflect.DeepEqual(got, tc.values) || buildErr != nil {
-				t.Fatalf("valid bandwidths: %v, %v, %v", got, parseErr, buildErr)
+			if parseErr == nil || parseErr.Error() != tc.wantErr || got != nil {
+				t.Errorf("parsed invalid bandwidths: %v, %v", got, parseErr)
 			}
-			for i, value := range tc.values {
-				if payload[5+3*i] != byte(value) {
-					t.Errorf("bandwidth %d changed in payload %v", value, payload)
-				}
+			payload, buildErr := ExternalMultifrequencyPayload(frequencies[:len(tc.values)], tc.values)
+			if buildErr == nil || buildErr.Error() != tc.wantErr || payload != nil {
+				t.Errorf("encoded invalid bandwidths: %v, %v", payload, buildErr)
 			}
 		})
 	}
 }
 
-func TestCombRangeOverlap(t *testing.T) {
+func TestCombRanges(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		frequencies []int
@@ -63,6 +63,15 @@ func TestCombRangeOverlap(t *testing.T) {
 		{"half MHz overlap", []int{7000, 7012}, []int{1, 4}, "梳状谱第 1、2 行频点范围重叠"},
 		{"half MHz gap", []int{7000, 7013}, []int{1, 4}, ""},
 		{"half MHz touching", []int{7000, 7005}, []int{1, 1}, ""},
+		{"outer edges 1495 to 1545", []int{1500, 1520, 1530, 1540}, []int{2, 2, 2, 2}, "梳状谱总跨度不能超过 40 MHz，当前为 50 MHz"},
+		{"exactly 40 MHz unsorted", []int{1520, 1530, 1500}, []int{2, 2, 2}, ""},
+		{"five mixed points", []int{1500, 1508, 1516, 1524, 1532}, []int{1, 2, 1, 2, 1}, ""},
+		{"mixed widths 39.5 MHz", []int{1532, 1500}, []int{2, 1}, ""},
+		{"mixed widths 40.5 MHz", []int{1533, 1500}, []int{2, 1}, "梳状谱总跨度不能超过 40 MHz，当前为 40.5 MHz"},
+		{"single invalid protocol value", []int{1500}, []int{256}, "每个带宽协议值必须在0～255之间"},
+		{"single 40 MHz span", []int{1500}, []int{8}, ""},
+		{"30 MHz on each side", []int{1500}, []int{12}, ""},
+		{"40 MHz on each side", []int{1500}, []int{16}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := ExternalMultifrequencyPayload(tc.frequencies, tc.bandwidths)
@@ -256,7 +265,7 @@ func TestExternalRoutingAndCommandValues(t *testing.T) {
 		t.Fatal("mixed Signal05 and Signal06 frequencies were accepted")
 	}
 
-	payload, err := ExternalMultifrequencyPayload([]int{1000, 1200}, []int{3, 7})
+	payload, err := ExternalMultifrequencyPayload([]int{1000, 1020}, []int{3, 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +273,7 @@ func TestExternalRoutingAndCommandValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []byte{0x7e, 0x15, 0x05, 0x28, 0xff, 0x09, 0x01, 0x00, 0x02, 0x03, 0xe8, 0x03, 0x04, 0xb0, 0x07, 0x0a, 0x7f}; !bytes.Equal(frame, want) {
+	if want := []byte{0x7e, 0x15, 0x05, 0x28, 0xff, 0x09, 0x01, 0x00, 0x02, 0x03, 0xe8, 0x03, 0x03, 0xfc, 0x05, 0xc1, 0x7f}; !bytes.Equal(frame, want) {
 		t.Fatalf("multi-frequency frame = %x, want %x", frame, want)
 	}
 }
@@ -353,9 +362,9 @@ func TestExternalDurationFrames(t *testing.T) {
 		{
 			name: "Signal05 multi frequency 60 seconds", address: 5, function: 0x28,
 			build: func(duration int) ([]byte, error) {
-				return ExternalMultifrequencyPayloadWithDuration([]int{1500, 2000}, []int{10, 20}, duration)
+				return ExternalMultifrequencyPayloadWithDuration([]int{1500, 1520}, []int{2, 6}, duration)
 			},
-			want: "7E 15 05 28 00 09 01 3C 02 05 DC 0A 07 D0 14 A0 7F",
+			want: "7E 15 05 28 00 09 01 3C 02 05 DC 02 05 F0 06 98 7F",
 		},
 		{
 			name: "Signal06 GFSK 60 seconds", address: 6, function: 0x33,

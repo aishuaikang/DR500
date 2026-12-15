@@ -53,7 +53,6 @@
   color: var(--wa-color-danger-on-quiet);
   background: var(--wa-color-danger-fill-quiet);
 }
-.width-column.is-synced { color: var(--wa-color-brand-on-quiet); font-weight: 600; }
 .point-editor wa-select::part(combobox) { padding-inline: var(--wa-space-l); }
 .point-editor wa-select::part(expand-icon) {
   position: absolute;
@@ -75,6 +74,12 @@
   padding: var(--wa-space-xs) var(--wa-space-xs) 0;
 }
 .point-list { padding: var(--wa-space-2xs) var(--wa-space-xs) var(--wa-space-s); }
+.point-advice {
+  margin: 0;
+  padding: 0 var(--wa-space-s) var(--wa-space-xs);
+  font-size: var(--wa-font-size-xs);
+  color: var(--wa-color-text-quiet);
+}
 .point-row + .point-row { margin-block-start: var(--wa-space-2xs); }
 .point-index { line-height: var(--wa-form-control-height); }
 .paste-error:not([hidden]) + .point-range { display: none; }

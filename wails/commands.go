@@ -272,9 +272,42 @@ func resolveSpecial(source, mode, centerMHz int, frequenciesText string) (int, [
 	return selected, frequencies, nil
 }
 
+func combPayload(request SpecialRequest, source int, frequencies []int) ([]byte, error) {
+	var bandwidths []int
+	if source == 6 && strings.TrimSpace(request.BandwidthsText) == "" && request.Bandwidth > 0 {
+		// 兼容旧版 Signal06 只传一个带宽值的请求。
+		bandwidths = make([]int, len(frequencies))
+		for i := range bandwidths {
+			bandwidths[i] = request.Bandwidth
+		}
+	} else {
+		var err error
+		bandwidths, err = protocol.ParseBandwidthCodes(request.BandwidthsText)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// 先检查操作台可选档位，避免旧草稿被误提示为仅限单点。
+	for i, code := range bandwidths {
+		switch code {
+		case 1, 2, 8, 16: // 单侧 2.5、5、20、40 MHz
+		default:
+			return nil, fmt.Errorf("梳状谱第 %d 行带宽档位不可用，请重新选择单侧带宽", i+1)
+		}
+	}
+	if len(bandwidths) != len(frequencies) {
+		return nil, fmt.Errorf("带宽数量必须与频点数量一致（需要%d个）", len(frequencies))
+	}
+	return protocol.ExternalMultifrequencyPayload(frequencies, bandwidths)
+}
+
 func (c *Controller) PreviewSpecial(request SpecialRequest) SpecialPreview {
 	preview := SpecialPreview{IndependentBandwidth: request.Mode == 0x28}
 	source, frequencies, err := resolveSpecial(request.Source, request.Mode, request.CenterMHz, request.FrequenciesText)
+	if err == nil && request.Mode == 0x28 {
+		// Signal05 的固定频移不改变频点间距和总跨度。
+		_, err = combPayload(request, source, frequencies)
+	}
 	if err != nil {
 		preview.Error = err.Error()
 		preview.RouteHint = "参数提示：" + err.Error()
@@ -324,19 +357,7 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 	var description string
 	switch request.Mode {
 	case 0x28:
-		var bandwidths []int
-		if source == 6 && strings.TrimSpace(request.BandwidthsText) == "" && request.Bandwidth > 0 {
-			// 兼容旧版 Signal06 只传一个带宽值的请求。
-			bandwidths = make([]int, len(frequencies))
-			for index := range bandwidths {
-				bandwidths[index] = request.Bandwidth
-			}
-		} else {
-			bandwidths, err = protocol.ParseBandwidthList(request.BandwidthsText, len(frequencies))
-		}
-		if err == nil {
-			payload, err = protocol.ExternalMultifrequencyPayload(commands, bandwidths)
-		}
+		payload, err = combPayload(request, source, commands)
 		description = fmt.Sprintf("Signal%02d %vMHz", source, frequencies)
 		if source == 5 {
 			description += fmt.Sprintf("（下发频率%vMHz）", commands)

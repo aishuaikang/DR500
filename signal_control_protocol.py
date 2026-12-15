@@ -45,6 +45,9 @@ FUNCTION_TEXT = {
 
 MIN_NOISE_BANDWIDTH_MHZ = 50
 MAX_COMB_POINTS = 5
+MAX_COMB_SPAN_MHZ = 40
+# 协议每档的单侧宽度为 2.5 MHz，左右两侧共占 5 MHz。
+COMB_SPAN_STEP_MHZ = 5
 
 LEGACY_BANDS = {
     1: (300, 999, "300–999 MHz"),
@@ -409,17 +412,24 @@ def choose_external_source(frequencies_mhz: Sequence[int], preferred: int = 0) -
     raise ProtocolError("自动选择时频点不能跨越Signal05/Signal06的6000MHz边界")
 
 
-def _validate_comb_bandwidths(bandwidths: Sequence[int]) -> None:
-    # 每档为 2.5 MHz，20 MHz 和 40 MHz 的协议值分别为 8 和 16。
-    values = set(bandwidths)
-    if len(values) > 1 and values.intersection((8, 16)):
-        raise ProtocolError("梳状谱选择 20 MHz 或 40 MHz 时，所有频点的带宽必须一致")
+def _validate_comb_bandwidths(bandwidths: Sequence[int], point_count: int) -> None:
+    if any(not 0 <= value <= 255 for value in bandwidths):
+        raise ProtocolError("每个带宽协议值必须在0～255之间")
+    span = max(bandwidths, default=0) * COMB_SPAN_STEP_MHZ
+    if point_count > 1 and span >= MAX_COMB_SPAN_MHZ:
+        raise ProtocolError(f"梳状谱选择 {span / 2:g} MHz 时只能设置一个频点")
 
 
-def _validate_comb_ranges(frequencies_mhz: Sequence[int], bandwidths: Sequence[int]) -> None:
-    # 按 0.5 MHz 为单位计算中心频点 ± 带宽，协议每档为 2.5 MHz。
+def validate_comb_ranges(frequencies_mhz: Sequence[int], bandwidths: Sequence[int]) -> tuple[float, float]:
+    """校验梳状谱并返回包含两侧边带的实际起止频率（MHz）。"""
+    if not frequencies_mhz or len(frequencies_mhz) > MAX_COMB_POINTS:
+        raise ProtocolError(f"梳状谱频点数量必须为1～{MAX_COMB_POINTS}")
+    if len(bandwidths) != len(frequencies_mhz):
+        raise ProtocolError("每个频点必须有对应带宽")
+    _validate_comb_bandwidths(bandwidths, len(frequencies_mhz))
+    # 以 0.5 MHz 为单位，单侧宽度的数值等于以 MHz 表示的两侧总宽度。
     ranges = [
-        (2 * center - 5 * width, 2 * center + 5 * width)
+        (2 * center - COMB_SPAN_STEP_MHZ * width, 2 * center + COMB_SPAN_STEP_MHZ * width)
         for center, width in zip(frequencies_mhz, bandwidths)
     ]
     for i, (low, high) in enumerate(ranges):
@@ -427,26 +437,28 @@ def _validate_comb_ranges(frequencies_mhz: Sequence[int], bandwidths: Sequence[i
             other_low, other_high = ranges[j]
             if max(low, other_low) < min(high, other_high):
                 raise ProtocolError(f"梳状谱第 {i + 1}、{j + 1} 行频点范围重叠")
+    left = min(low for low, _ in ranges)
+    right = max(high for _, high in ranges)
+    if len(ranges) > 1 and right - left > 2 * MAX_COMB_SPAN_MHZ:
+        raise ProtocolError(
+            f"梳状谱总跨度不能超过 {MAX_COMB_SPAN_MHZ} MHz，当前为 {(right - left) / 2:g} MHz"
+        )
+    return left / 2, right / 2
 
 
 def external_multifrequency_payload(
     frequencies_mhz: Sequence[int], bandwidth: int | Sequence[int]
 ) -> bytes:
     frequencies = [int(value) for value in frequencies_mhz]
-    if not frequencies or len(frequencies) > MAX_COMB_POINTS:
-        raise ProtocolError(f"梳状谱频点数量必须为1～{MAX_COMB_POINTS}")
     if isinstance(bandwidth, int):
         bandwidths = [bandwidth] * len(frequencies)
     else:
         bandwidths = [int(value) for value in bandwidth]
-    if len(bandwidths) != len(frequencies):
-        raise ProtocolError("每个频点必须有对应带宽")
-    _validate_comb_bandwidths(bandwidths)
+    validate_comb_ranges(frequencies, bandwidths)
     data = bytearray((0x01, 0x00, len(frequencies)))
     for frequency, point_bandwidth in zip(frequencies, bandwidths):
         data.extend(_u16(frequency, "频率"))
         data.append(_byte(point_bandwidth, "带宽"))
-    _validate_comb_ranges(frequencies, bandwidths)
     if len(data) > MAX_PARAM_LEN:
         raise ProtocolError("梳状谱参数过长")
     return bytes(data)
@@ -492,8 +504,7 @@ def attenuation_payload_db(db_value: float) -> bytes:
 
 
 def _split_values(text: str) -> list[str]:
-    normalized = text.replace("，", ",").replace(";", ",").replace("；", ",")
-    return [part.strip() for part in normalized.split(",") if part.strip()]
+    return text.translate(str.maketrans(",，;；", "    ")).split()
 
 
 def parse_frequency_list(text: str) -> list[int]:
@@ -505,26 +516,23 @@ def parse_frequency_list(text: str) -> list[int]:
     try:
         return [int(value) for value in values]
     except ValueError as exc:
-        raise ProtocolError("频点必须是用逗号分隔的整数MHz") from exc
+        raise ProtocolError("频点须为整数 MHz，用逗号或空格分隔") from exc
 
 
-def comb_group_bandwidth(text: str) -> int | None:
-    """Only expand unambiguous group values. Preserve mixed input for validation."""
-    values = set(_split_values(text))
-    if values == {"8"} or values == {"16"}:
-        return int(values.pop())
-    return None
-
-
-def parse_bandwidth_list(text: str, expected_count: int) -> list[int]:
+def parse_bandwidth_list(
+    text: str, expected_count: int, *, allowed_codes: Sequence[int] | None = None
+) -> list[int]:
     values = _split_values(text)
-    if len(values) != int(expected_count):
-        raise ProtocolError(f"带宽数量必须与频点数量一致（需要{expected_count}个）")
+    expected_count = int(expected_count)
     try:
         bandwidths = [int(value) for value in values]
     except ValueError as exc:
-        raise ProtocolError("带宽必须是用逗号分隔的整数") from exc
-    if any(not 0 <= value <= 255 for value in bandwidths):
-        raise ProtocolError("每个带宽协议值必须在0～255之间")
-    _validate_comb_bandwidths(bandwidths)
+        raise ProtocolError("带宽须为整数协议值，用逗号或空格分隔") from exc
+    if allowed_codes is not None:
+        for index, value in enumerate(bandwidths, start=1):
+            if value not in allowed_codes:
+                raise ProtocolError(f"第 {index} 个带宽协议值 {value} 不可用，请重新选择带宽")
+    _validate_comb_bandwidths(bandwidths, expected_count)
+    if len(values) != expected_count:
+        raise ProtocolError(f"带宽数量必须与频点数量一致（需要{expected_count}个）")
     return bandwidths

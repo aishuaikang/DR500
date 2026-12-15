@@ -33,6 +33,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QStyledItemDelegate,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -40,8 +41,10 @@ from PyQt5.QtWidgets import (
 
 from signal_control_protocol import (
     function_name,
+    COMB_SPAN_STEP_MHZ,
     LEGACY_BANDS,
     MAX_COMB_POINTS,
+    MAX_COMB_SPAN_MHZ,
     MIN_NOISE_BANDWIDTH_MHZ,
     Frame,
     FrameStreamParser,
@@ -49,7 +52,6 @@ from signal_control_protocol import (
     attenuation_payload_db,
     build_frame,
     choose_external_source,
-    comb_group_bandwidth,
     external_command_frequencies,
     external_close_payload,
     external_gfsk_payload,
@@ -65,6 +67,7 @@ from signal_control_protocol import (
     parse_frequency_list,
     parse_pa_status_payload,
     signal6_startup_settings,
+    validate_comb_ranges,
     validate_external_frequencies,
 )
 
@@ -72,6 +75,7 @@ APP_TITLE = "DR500 功放与信号源控制上位机"
 DEFAULT_HOST = "192.168.100.109"
 DEFAULT_PORT = 8082
 MAX_LOG_ENTRIES = 2000
+COMB_BANDWIDTH_CODES = (1, 2, 8, 16)
 
 
 def now_text() -> str:
@@ -490,17 +494,32 @@ class MainWindow(QMainWindow):
         self.offset_spin.setRange(0, 20000)
         self.offset_spin.setValue(1000)
         self.offset_spin.setSuffix(" kHz")
-        self.multi_frequency_edit = QLineEdit("4100, 4200")
-        self.multi_frequency_edit.setPlaceholderText("用逗号分隔，例如：4100, 4200")
-        self.multi_bandwidth_edit = QLineEdit("4, 4")
-        self.multi_bandwidth_edit.setPlaceholderText("按频点顺序输入，例如 2, 4")
+        self.multi_frequency_edit = QLineEdit("4100, 4120")
+        self.multi_frequency_edit.setPlaceholderText("用逗号或空格分隔，例如 4100 4120")
+        self.multi_bandwidth_edit = QLineEdit("2, 2")
+        self.multi_bandwidth_edit.setPlaceholderText("按频点顺序输入，例如 1, 2")
         self.multi_bandwidth_edit.setToolTip(
-            "每档 2.5 MHz，多个值用逗号分隔。8（20 MHz）或 16（40 MHz）须整组一致。"
+            "协议值 1、2、8、16 分别对应单侧带宽 2.5、5、20、40 MHz。\n"
+            "多点仅可用 1 或 2，多个值用逗号或空格分隔。\n"
+            f"按中心频点 ± 单侧带宽计算。多个频点含边带的总跨度不能超过 {MAX_COMB_SPAN_MHZ} MHz。"
         )
         self.multi_bandwidth_combo = QComboBox()
+        self.multi_bandwidth_combo.setItemDelegate(QStyledItemDelegate(self.multi_bandwidth_combo))
+        self.multi_bandwidth_combo.setStyleSheet(
+            "QComboBox QAbstractItemView::item { min-height: 26px; padding: 2px 4px; }"
+            "QComboBox QAbstractItemView::item:disabled { color: #788590; }"
+        )
         self.multi_bandwidth_combo.addItem("整组设置")
-        for value in (1, 2, 4, 6, 8, 12, 16):
-            self.multi_bandwidth_combo.addItem(f"{value * 2.5:g} MHz（{value}）", value)
+        self.single_point_bandwidth_items = []
+        for value in COMB_BANDWIDTH_CODES:
+            span = value * COMB_SPAN_STEP_MHZ
+            label = f"{span / 2:g} MHz（{value}）"
+            if span >= MAX_COMB_SPAN_MHZ:
+                label += " 仅限单点"
+            self.multi_bandwidth_combo.addItem(label, value)
+            if span >= MAX_COMB_SPAN_MHZ:
+                combo = self.multi_bandwidth_combo
+                self.single_point_bandwidth_items.append(combo.model().item(combo.count() - 1))
         bandwidth_row = QHBoxLayout()
         bandwidth_row.addWidget(self.multi_bandwidth_edit, 1)
         bandwidth_row.addWidget(self.multi_bandwidth_combo)
@@ -514,7 +533,7 @@ class MainWindow(QMainWindow):
         self.center_label = QLabel("中心频率：")
         self.offset_label = QLabel("频偏：")
         self.multi_label = QLabel(f"频点（最多{MAX_COMB_POINTS}个）：")
-        self.multi_bandwidth_label = QLabel("逐点带宽协议值：")
+        self.multi_bandwidth_label = QLabel("单侧带宽协议值：")
         form.addRow("信号源：", self.special_source_combo)
         form.addRow("输出类型：", self.special_mode_combo)
         form.addRow(self.center_label, self.center_frequency_spin)
@@ -574,9 +593,7 @@ class MainWindow(QMainWindow):
         self.special_mode_combo.currentIndexChanged.connect(self._update_special_fields)
         self.special_source_combo.currentIndexChanged.connect(self._update_special_fields)
         self.center_frequency_spin.valueChanged.connect(self._update_route_hint)
-        self.multi_frequency_edit.textChanged.connect(self._sync_comb_bandwidth)
         self.multi_frequency_edit.textChanged.connect(self._update_route_hint)
-        self.multi_bandwidth_edit.editingFinished.connect(self._sync_comb_bandwidth)
         self.multi_bandwidth_edit.textChanged.connect(self._update_route_hint)
         self.multi_bandwidth_combo.currentIndexChanged.connect(self._fill_comb_bandwidth)
         self._update_special_fields()
@@ -679,10 +696,10 @@ class MainWindow(QMainWindow):
             QPushButton { border:1px solid #9fb0be; border-radius:4px; padding:6px 12px;
                           background:#f7f9fb; }
             QPushButton:hover { background:#e9f0f6; }
-            QPushButton:disabled { color:#9da8b0; background:#eef1f3; }
             QPushButton[role='primary'] { color:white; background:#1976d2; border-color:#1976d2; }
             QPushButton[role='success'] { color:white; background:#2e9d50; border-color:#2e9d50; }
             QPushButton[role='danger'] { color:white; background:#d64545; border-color:#d64545; }
+            QPushButton:disabled { color:#788590; background:#eef1f3; border-color:#ccd6e0; }
             QLabel#regionTitle { font-size:14pt; font-weight:700; color:#16354f; padding:4px; }
             QLabel#hintLabel { color:#4c6575; background:#eef5fa; padding:7px; border-radius:4px; }
             QLabel#cardStatus, QLabel#specialStatus { background:#f4f7f9; padding:6px; border-radius:4px; }
@@ -927,19 +944,16 @@ class MainWindow(QMainWindow):
         if value is None:
             return
         self.multi_bandwidth_combo.setCurrentIndex(0)
-        self._set_comb_bandwidth(value)
-
-    def _sync_comb_bandwidth(self) -> None:
-        value = comb_group_bandwidth(self.multi_bandwidth_edit.text())
-        if value is not None:
-            self._set_comb_bandwidth(value)
-
-    def _set_comb_bandwidth(self, value: int) -> None:
         try:
             count = len(parse_frequency_list(self.multi_frequency_edit.text()))
         except ProtocolError:
             return
+        if not self.multi_bandwidth_combo.model().item(index).isEnabled():
+            return
         self.multi_bandwidth_edit.setText(", ".join([str(value)] * count))
+
+    def _current_comb_bandwidths(self, count: int) -> list[int]:
+        return parse_bandwidth_list(self.multi_bandwidth_edit.text(), count, allowed_codes=COMB_BANDWIDTH_CODES)
 
     def _start_special_output(self) -> None:
         try:
@@ -947,7 +961,7 @@ class MainWindow(QMainWindow):
             command_frequencies = external_command_frequencies(source, frequencies)
             function = self._special_mode()
             if function == 0x28:
-                bandwidths = parse_bandwidth_list(self.multi_bandwidth_edit.text(), len(frequencies))
+                bandwidths = self._current_comb_bandwidths(len(frequencies))
                 payload = external_multifrequency_payload(command_frequencies, bandwidths)
                 description = f"Signal{source:02d} 梳状谱 {frequencies}MHz"
                 if source == 5:
@@ -1076,10 +1090,22 @@ class MainWindow(QMainWindow):
     def _update_route_hint(self) -> None:
         mode = self._special_mode()
         is_comb = mode == 0x28
+        span_hint = ""
         try:
             source, frequencies = self._resolve_special_source()
             if is_comb:
-                parse_bandwidth_list(self.multi_bandwidth_edit.text(), len(frequencies))
+                for item in self.single_point_bandwidth_items:
+                    item.setEnabled(len(frequencies) == 1)
+                bandwidths = self._current_comb_bandwidths(len(frequencies))
+                low, high = validate_comb_ranges(frequencies, bandwidths)
+                span = high - low
+                span_hint = f"占用 {low:g}–{high:g} MHz · 总跨度 {span:g} MHz"
+                if len(frequencies) > 1:
+                    remaining = MAX_COMB_SPAN_MHZ - span
+                    span_hint += f" · 剩余 {remaining:g} MHz" if remaining else " · 已达上限"
+                elif span >= MAX_COMB_SPAN_MHZ:
+                    span_hint += " · 仅限单点"
+                span_hint += "\n"
             if source == 5:
                 text = "预计路由：Signal05 → 功放4（6～8GHz）"
                 text += "。界面填写实际6～8GHz输出频率，下发前自动减去5GHz。"
@@ -1090,9 +1116,11 @@ class MainWindow(QMainWindow):
                 if is_comb and pa == 1:
                     text += "功率备注 110 W。"
                 text += f"\nSignal06 → 功放{pa}（{band}），全局独占。请先关闭其他链路。"
-            self.route_hint_label.setText(text)
+            self.route_hint_label.setText(span_hint + text)
             self.route_hint_label.setStyleSheet("")
+            self.special_start_button.setEnabled(True)
         except ProtocolError as exc:
+            self.special_start_button.setEnabled(not is_comb)
             self.route_hint_label.setText(f"参数提示：{exc}")
             self.route_hint_label.setStyleSheet("color:#c62828;background:#fff1f1;padding:7px")
 

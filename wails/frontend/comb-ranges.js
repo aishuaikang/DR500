@@ -1,3 +1,14 @@
+export const MAX_COMB_SPAN_MHZ = 40;
+
+// 按实际边带外沿计算占用；只有多点受总跨度限制。
+export function combSpan(ranges, pointCount = ranges.length) {
+  if (!ranges.length) return null;
+  const low = Math.min(...ranges.map((r) => r.low));
+  const high = Math.max(...ranges.map((r) => r.high));
+  const width = high - low;
+  return { low, high, width, exceeded: pointCount > 1 && width > MAX_COMB_SPAN_MHZ };
+}
+
 // 两个区间仅相接时交集长度为 0。比较未排序的全部行，含同一次提交中的不同信号源。
 export function combOverlaps(ranges) {
   const overlaps = [];
@@ -13,10 +24,10 @@ export function combOverlaps(ranges) {
 
 // 保持原有频率顺序。先从右向左给后面的行预留空间，再按最小间距向右调整。
 // 各行只限制中心频点；另一组频段在本段以外，只作为固定边界。
-function fitInOrder(rows, movable, others, { lowMHz, highMHz }) {
+function fitInOrder(rows, movable, others, { lowMHz, highMHz }, span = {}) {
   const ordered = [...rows].sort((a, b) => a.center - b.center);
   const latest = new Map();
-  let right = Math.min(...others.filter((r) => r.center > highMHz).map((r) => r.low));
+  let right = Math.min(span.high ?? Infinity, ...others.filter((r) => r.center > highMHz).map((r) => r.low));
   for (const row of [...ordered].reverse()) {
     const limit = Math.min(highMHz, Math.floor(right - row.width));
     const center = movable.has(row) ? limit : row.center;
@@ -25,7 +36,7 @@ function fitInOrder(rows, movable, others, { lowMHz, highMHz }) {
     right = center - row.width;
   }
 
-  let left = Math.max(...others.filter((r) => r.center < lowMHz).map((r) => r.high));
+  let left = Math.max(span.low ?? -Infinity, ...others.filter((r) => r.center < lowMHz).map((r) => r.high));
   const result = new Map();
   for (const row of ordered) {
     const start = Math.max(lowMHz, Math.ceil(left + row.width));
@@ -76,23 +87,53 @@ export function spaceCombRanges(rows, limits, others = []) {
   return plan;
 }
 
+// 仅用于主动整理。以现有边带为左右边界试排，优先少改行，再比较移动距离。
+function fitCombSpan(group, others) {
+  const rows = group.ranges;
+  const movable = new Set(rows);
+  const starts = new Set(rows.flatMap((r) => [r.low, r.high - MAX_COMB_SPAN_MHZ]));
+  let best = null;
+  let bestDistance = Infinity;
+  for (const low of starts) {
+    const plan = fitInOrder(rows, movable, others, group, { low, high: low + MAX_COMB_SPAN_MHZ });
+    if (!plan) continue;
+    const distance = rows.reduce((sum, r) => sum + Math.abs((plan.get(r.index) ?? r.center) - r.center), 0);
+    if (!best || plan.size < best.size || (plan.size === best.size && distance < bestDistance)) {
+      best = plan;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function movedRanges(rows, moves) {
+  return rows.map((row) => {
+    const center = moves.get(row.index);
+    if (center === undefined) return row;
+    return { ...row, center, low: center - row.width, high: center + row.width };
+  });
+}
+
 // 先在副本上逐组整理，后处理的组要避开已经调整过的频点。
 // 所有组一起通过检查后才交给表单写入，保留原始行和带宽。
-export function planCombCleanup(groups) {
+export function planCombCleanup(groups, { allowCompression = true } = {}) {
   const changes = [];
   const arranged = [];
   for (const [index, group] of groups.entries()) {
     const remaining = groups.slice(index + 1).flatMap((other) => other.ranges);
-    const moves = spaceCombRanges(group.ranges, group, [...arranged, ...remaining]);
-    for (const row of group.ranges) {
-      const center = moves.get(row.index);
-      if (center === undefined) {
-        arranged.push(row);
-        continue;
-      }
-      changes.push({ row, center });
-      arranged.push({ ...row, center, low: center - row.width, high: center + row.width });
+    const others = [...arranged, ...remaining];
+    let moves = spaceCombRanges(group.ranges, group, others);
+    let placed = movedRanges(group.ranges, moves);
+    if (combSpan(placed)?.exceeded) {
+      if (!allowCompression) return null;
+      moves = fitCombSpan(group, others);
+      if (!moves) return null;
+      placed = movedRanges(group.ranges, moves);
     }
+    for (const row of group.ranges) {
+      if (moves.has(row.index)) changes.push({ row, center: moves.get(row.index) });
+    }
+    arranged.push(...placed);
   }
   return combOverlaps(arranged).length ? null : changes;
 }

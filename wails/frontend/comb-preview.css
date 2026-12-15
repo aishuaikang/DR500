@@ -25,13 +25,20 @@
   gap: var(--wa-space-m);
   margin-block-start: var(--wa-space-xs);
 }
-.comb-caption, .comb-empty, .comb-note {
+.comb-caption, .comb-empty {
   font-size: var(--wa-font-size-xs);
   color: var(--wa-color-text-quiet);
 }
 .comb-caption strong { color: var(--wa-color-text-normal); }
 .comb-empty { text-align: center; padding-block: var(--wa-space-s); }
-.comb-note { margin-block-start: var(--wa-space-s); }
+.comb-usage .comb-caption:first-child { font-size: var(--wa-font-size-s); }
+.comb-meter {
+  height: 5px;
+  margin-block: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--comb-blue) var(--used), var(--comb-red) var(--used) var(--end),
+    var(--wa-color-surface-border) var(--end));
+}
 .comb-plot {
   --comb-height: 3.6em;
   font-size: var(--wa-font-size-xs);
@@ -110,11 +117,12 @@
 }
 .comb-scale span:first-child { transform: translateX(-50%); }
 .comb-scale span:last-child { transform: translateX(50%); }
-.point-frequency[data-overlap]::part(number-input) {
+.point-frequency:is([data-overlap], [data-span-edge])::part(number-input),
+.point-bandwidth[data-invalid-width]::part(combobox) {
   border-color: var(--wa-color-danger-border-loud);
   background: var(--wa-color-danger-fill-quiet);
 }
-.point-row:has(.point-frequency[data-overlap]) .point-index {
+.point-row:has([data-overlap], [data-span-edge], [data-invalid-width]) .point-index {
   color: var(--wa-color-danger-on-quiet);
   font-weight: 700;
 }
