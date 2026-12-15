@@ -471,10 +471,15 @@ def _encode_attenuation_db(db_value: float) -> bytes:
     return round(db_value * 1000.0).to_bytes(4, "big")
 
 
-def signal6_startup_settings(frequency_mhz: int) -> tuple[int, int, bytes]:
-    """返回 Signal06 的功放编号、启动衰减值（dB）及 0x90 的参数。"""
+def signal6_startup_settings(frequency_mhz: int, mode: int = 0x31) -> tuple[int, int, bytes]:
+    """按波形和功放频段返回 Signal06 的功放编号、衰减值（dB）及 0x90 参数。"""
     pa = signal6_pa_for_frequency(frequency_mhz)
-    db = 5 if pa == 4 else 20
+    if mode == 0x28:
+        db = (5, 10, 10, 1)[pa - 1]
+    elif mode in (0x31, 0x32, 0x33):
+        db = 5 if pa == 4 else 20
+    else:
+        raise ProtocolError("Signal06输出类型无效")
     return pa, db, _encode_attenuation_db(db)
 
 

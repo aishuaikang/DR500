@@ -203,7 +203,7 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	expectSignal6Attenuation(t, device, 5)
+	expectSignal6Attenuation(t, device, 1)
 	command = readDeviceFrame(t, device)
 	if command.Address != 6 || command.Function != 0x28 || protocol.Hex(command.Params) != "01 00 02 10 04 0A 10 68 0A" {
 		t.Fatalf("Signal06 多频报文错误: %s", command.Hex())
@@ -292,23 +292,42 @@ func TestToneOffsetByMode(t *testing.T) {
 func TestSignal06StartupAttenuationBoundaries(t *testing.T) {
 	c, device := localController(t)
 	for _, tc := range []struct {
-		source, mode, centerMHz, wantDB int
+		lowMHz, highMHz, toneDB, combDB int
 	}{
-		{6, 0x31, 300, 20},
-		{0, 0x32, 3999, 20},
-		{6, 0x32, 4000, 5},
-		{0, 0x33, 5999, 5},
-		{0, 0x31, 2000, 20},
+		{300, 999, 20, 5},
+		{1000, 1999, 20, 10},
+		{2000, 3999, 20, 10},
+		{4000, 5999, 5, 1},
 	} {
-		req := SpecialRequest{Source: tc.source, Mode: tc.mode, CenterMHz: tc.centerMHz, DurationSeconds: 60}
-		if err := c.StartSpecial(req); err != nil {
-			t.Fatal(err)
-		}
-		expectSignal6Attenuation(t, device, tc.wantDB)
-		start := readDeviceFrame(t, device)
-		if start.Address != 6 || int(start.Function) != tc.mode || len(start.Params) < 3 ||
-			int(binary.BigEndian.Uint16(start.Params[1:3])) != tc.centerMHz {
-			t.Fatalf("%d MHz 衰减设置后的启动命令错误：%s", tc.centerMHz, start.Hex())
+		for _, mhz := range []int{tc.lowMHz, tc.highMHz} {
+			// 同一频段切换波形，覆盖自动选源和手动指定 Signal06。
+			for _, mode := range []int{0x31, 0x28, 0x32, 0x33} {
+				req := SpecialRequest{Mode: mode, CenterMHz: mhz, DurationSeconds: 60}
+				if mhz == tc.lowMHz {
+					req.Source = 6
+				}
+				wantDB, frequencyIndex := tc.toneDB, 1
+				if mode == 0x28 {
+					req.FrequenciesText, req.BandwidthsText = strconv.Itoa(mhz), "1"
+					req.CenterMHz = 0
+					wantDB, frequencyIndex = tc.combDB, 3
+				}
+				preview := c.PreviewSpecial(req)
+				wantNote := mode == 0x28 && mhz < 1000
+				if preview.Error != "" || !strings.Contains(preview.RouteHint, "衰减为 "+strconv.Itoa(wantDB)+" dB") ||
+					strings.Contains(preview.RouteHint, "110 W") != wantNote {
+					t.Fatalf("%d MHz 模式 %02X 预览不符：%+v", mhz, mode, preview)
+				}
+				if err := c.StartSpecial(req); err != nil {
+					t.Fatal(err)
+				}
+				expectSignal6Attenuation(t, device, wantDB)
+				start := readDeviceFrame(t, device)
+				if start.Address != 6 || int(start.Function) != mode || len(start.Params) < frequencyIndex+2 ||
+					int(binary.BigEndian.Uint16(start.Params[frequencyIndex:])) != mhz {
+					t.Fatalf("%d MHz 衰减设置后的启动命令错误：%s", mhz, start.Hex())
+				}
+			}
 		}
 	}
 	// 新分段只针对 Signal06。6000 MHz 自动选到 Signal05，仍直接启动。

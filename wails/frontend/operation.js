@@ -213,7 +213,7 @@ function renderFields() {
   const count = active.length;
   element("band-hint").textContent = noise
     ? `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
-    : mode ? specialBandHint(active[0]) : "";
+    : mode ? specialBandHint(active[0], mode) : "";
   const settings = element("frequency-settings");
   settings.hidden = noise || !count;
   settings.classList.toggle("setting-group--comb", multi);

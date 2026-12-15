@@ -285,8 +285,11 @@ func (c *Controller) PreviewSpecial(request SpecialRequest) SpecialPreview {
 		route = "功放4（6～8GHz）"
 	} else {
 		pa, band, _ := protocol.Signal6RouteForFrequency(frequencies[0])
-		route = []string{"", "功放1（0～1GHz）", "功放2（1～2GHz）", "功放3（2～4GHz）", "功放4（4～6GHz）"}[pa]
-		route += fmt.Sprintf("，启动前自动设置衰减为 %d dB", band.StartupAttenuationDB)
+		preset := band.StartupForMode(request.Mode)
+		route = fmt.Sprintf("功放%d（%d～%d MHz），启动前自动设置衰减为 %d dB", pa, band.LowMHz, band.HighMHz, preset.StartupAttenuationDB)
+		if preset.PowerNoteW > 0 {
+			route += fmt.Sprintf("，功率备注 %d W", preset.PowerNoteW)
+		}
 	}
 	preview.RouteHint = fmt.Sprintf("Signal%02d 将使用%s。", source, route)
 	if source == 5 {
@@ -368,8 +371,9 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 		if err != nil {
 			return c.reportError(err)
 		}
-		label := fmt.Sprintf("Signal06 启动前自动衰减=%d dB", band.StartupAttenuationDB)
-		if err := c.sendCommand(source, 0x90, band.StartupAttenuationPayload(), label); err != nil {
+		preset := band.StartupForMode(request.Mode)
+		label := fmt.Sprintf("Signal06 启动前自动衰减=%d dB", preset.StartupAttenuationDB)
+		if err := c.sendCommand(source, 0x90, preset.StartupAttenuationPayload(), label); err != nil {
 			return err
 		}
 	}

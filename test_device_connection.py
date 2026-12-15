@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import QApplication
 from SignalControlHost import MainWindow
 from signal_control_protocol import build_frame
 from test_device_protocol import (
-    HEARTBEAT, HEARTBEAT_REPLY, SIGNAL06_ATTENUATION_5_DB, SIGNAL06_ATTENUATION_20_DB,
+    HEARTBEAT, HEARTBEAT_REPLY, SIGNAL06_ATTENUATION_1_DB, SIGNAL06_ATTENUATION_5_DB,
     VERSION_QUERY, VERSION_REPLY,
 )
 
@@ -159,24 +159,31 @@ class DeviceConnectionTests(unittest.TestCase):
     def test_signal06_sets_attenuation_before_each_start(self):
         w = self.window
         w.attenuation_spin.setValue(12.345)
-        for preferred, mode, center_mhz, db, attenuation in (
-            (6, 0x31, 300, 20, SIGNAL06_ATTENUATION_20_DB),
-            (0, 0x32, 3999, 20, SIGNAL06_ATTENUATION_20_DB),
-            (6, 0x33, 4000, 5, SIGNAL06_ATTENUATION_5_DB),
-            (0, 0x33, 5999, 5, SIGNAL06_ATTENUATION_5_DB),
-            (0, 0x33, 1500, 20, SIGNAL06_ATTENUATION_20_DB),
+        w.multi_bandwidth_edit.setText("2")
+        for preferred, center_mhz, standard_db, comb_db in (
+            (6, 300, 20, 5), (0, 1500, 20, 10), (0, 3999, 20, 10),
+            (6, 4000, 5, 1), (0, 5999, 5, 1),
         ):
-            with self.subTest(preferred=preferred, mode=mode, center_mhz=center_mhz):
-                w.special_source_combo.setCurrentIndex(w.special_source_combo.findData(preferred))
-                w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(mode))
-                w.center_frequency_spin.setValue(center_mhz)
-                self.assertIn(f"自动设置衰减为 {db} dB", w.route_hint_label.text())
-                w.special_start_button.click()
-                params = b"\x00" + center_mhz.to_bytes(2, "big")
-                if mode != 0x33:
-                    params += (1000 if mode == 0x32 else 0).to_bytes(2, "big")
-                self.expect_request(self.device, attenuation + build_frame(6, mode, params))
-                self.assertEqual(w.attenuation_spin.value(), 12.345)
+            w.special_source_combo.setCurrentIndex(w.special_source_combo.findData(preferred))
+            w.center_frequency_spin.setValue(center_mhz)
+            w.multi_frequency_edit.setText(str(center_mhz))
+            center = center_mhz.to_bytes(2, "big")
+            for mode, params in (
+                (0x31, b"\x00" + center + b"\x00\x00"),
+                (0x32, b"\x00" + center + b"\x03\xe8"),
+                (0x28, b"\x01\x00\x01" + center + b"\x02"),
+                (0x33, b"\x00" + center),
+            ):
+                with self.subTest(preferred=preferred, mode=mode, center_mhz=center_mhz):
+                    w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(mode))
+                    db = comb_db if mode == 0x28 else standard_db
+                    hint = w.route_hint_label.text()
+                    self.assertIn(f"自动设置衰减为 {db} dB", hint)
+                    self.assertEqual("功率备注 110 W" in hint, mode == 0x28 and center_mhz < 1000)
+                    w.special_start_button.click()
+                    attenuation = build_frame(6, 0x90, (db * 1000).to_bytes(4, "big"))
+                    self.expect_request(self.device, attenuation + build_frame(6, mode, params))
+                    self.assertEqual(w.attenuation_spin.value(), 12.345)
 
         w.center_frequency_spin.setValue(6000)
         self.assertNotIn("自动设置衰减", w.route_hint_label.text())
@@ -186,9 +193,11 @@ class DeviceConnectionTests(unittest.TestCase):
     def test_failed_attenuation_prevents_start(self):
         w = self.window
         w.center_frequency_spin.setValue(4000)
-        with patch.object(w.transport, "send", return_value=False) as send:
-            w.special_start_button.click()
-            send.assert_called_once_with(SIGNAL06_ATTENUATION_5_DB)
+        for mode, frame in ((0x31, SIGNAL06_ATTENUATION_5_DB), (0x28, SIGNAL06_ATTENUATION_1_DB)):
+            w.special_mode_combo.setCurrentIndex(w.special_mode_combo.findData(mode))
+            with patch.object(w.transport, "send", return_value=False) as send:
+                w.special_start_button.click()
+                send.assert_called_once_with(frame)
         self.assertFalse(w.pending_special_replies)
         self.assertEqual(w.last_special_source, 0)
         self.assertEqual(w.last_special_function, 0)
@@ -209,7 +218,7 @@ class DeviceConnectionTests(unittest.TestCase):
                 w.multi_bandwidth_edit.setText("2, 6")
                 w._start_special_output()
                 if source == 6:
-                    self.expect_request(self.device, SIGNAL06_ATTENUATION_5_DB)
+                    self.expect_request(self.device, SIGNAL06_ATTENUATION_1_DB)
                 self.expect_request(self.device, build_frame(source, 0x28, bytes.fromhex("01 00 02 " + points)))
 
     def test_comb_group_widths_and_mixed_values(self):
@@ -225,7 +234,7 @@ class DeviceConnectionTests(unittest.TestCase):
         w.multi_frequency_edit.setText("4100, 4200, 4300")
         self.assertEqual(w.multi_bandwidth_edit.text(), "8, 8, 8")
         w._start_special_output()
-        self.expect_request(self.device, SIGNAL06_ATTENUATION_5_DB)
+        self.expect_request(self.device, SIGNAL06_ATTENUATION_1_DB)
         self.expect_request(self.device, build_frame(6, 0x28, bytes.fromhex("01 00 03 10 04 08 10 68 08 10 CC 08")))
         for invalid in ("8, 16, 8", "6, 16, 6", "1, 2"):
             w.multi_bandwidth_edit.setText(invalid)

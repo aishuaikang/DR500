@@ -61,20 +61,37 @@ var LegacyBands = map[int]Band{
 	4: {4000, 8000, "4–8 GHz"},
 }
 
-type SourceBand struct {
-	Source               int `json:"source"`
-	LowMHz               int `json:"lowMHz"`
-	HighMHz              int `json:"highMHz"`
+type StartupPreset struct {
 	StartupAttenuationDB int `json:"startupAttenuationDB,omitempty"`
+	PowerNoteW           int `json:"powerNoteW,omitempty"` // 仅供显示，不写入设备。
+}
+
+type SourceBand struct {
+	Source        int           `json:"source"`
+	LowMHz        int           `json:"lowMHz"`
+	HighMHz       int           `json:"highMHz"`
+	StartupPreset               // 单音、双音和 GFSK 共用原来的启动衰减。
+	CombPreset    StartupPreset `json:"combPreset,omitzero"`
 }
 
 // SpecialBands is ordered by the four Signal06 routes, then Signal05.
 func SpecialBands() [5]SourceBand {
+	low := StartupPreset{StartupAttenuationDB: 20}
+	high := StartupPreset{StartupAttenuationDB: 5}
 	return [5]SourceBand{
-		{6, 300, 999, 20}, {6, 1000, 1999, 20}, {6, 2000, 3999, 20},
-		{6, 4000, 5999, 5},
-		{5, 6000, 8000, 0},
+		{6, 300, 999, low, StartupPreset{StartupAttenuationDB: 5, PowerNoteW: 110}},
+		{6, 1000, 1999, low, StartupPreset{StartupAttenuationDB: 10}},
+		{6, 2000, 3999, low, StartupPreset{StartupAttenuationDB: 10}},
+		{6, 4000, 5999, high, StartupPreset{StartupAttenuationDB: 1}},
+		{Source: 5, LowMHz: 6000, HighMHz: 8000},
 	}
+}
+
+func (band SourceBand) StartupForMode(mode int) StartupPreset {
+	if mode == 0x28 {
+		return band.CombPreset
+	}
+	return band.StartupPreset
 }
 
 type Frame struct {
@@ -596,13 +613,13 @@ func ExternalClosePayload() []byte {
 	return []byte{0x01, 0x00}
 }
 
-// StartupAttenuationPayload encodes the band's preset independently of the
+// StartupAttenuationPayload encodes the waveform preset independently of the
 // 10–40 dB manual range. Signal05 has no startup preset.
-func (band SourceBand) StartupAttenuationPayload() []byte {
-	if band.StartupAttenuationDB == 0 {
+func (preset StartupPreset) StartupAttenuationPayload() []byte {
+	if preset.StartupAttenuationDB == 0 {
 		return nil
 	}
-	return encodeAttenuationDB(float64(band.StartupAttenuationDB))
+	return encodeAttenuationDB(float64(preset.StartupAttenuationDB))
 }
 
 func AttenuationPayloadDB(dbValue float64) ([]byte, error) {

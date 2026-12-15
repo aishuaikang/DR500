@@ -13,11 +13,12 @@ export function createBands(state) {
   return { special, noise };
 }
 
-export function specialBandHint(band) {
+export function specialBandHint(band, mode) {
   const hint = "仅可单选　·　单位 MHz";
-  return band?.startupAttenuationDB
-    ? `${hint}　·　启动前自动衰减 ${band.startupAttenuationDB} dB`
-    : hint;
+  const preset = mode === COMB_MODE ? band?.combPreset : band;
+  if (!preset?.startupAttenuationDB) return hint;
+  const note = preset.powerNoteW ? `　·　功率备注 ${preset.powerNoteW} W` : "";
+  return `${hint}　·　启动前自动衰减 ${preset.startupAttenuationDB} dB${note}`;
 }
 
 // Signal05 和 Signal06 共用一个选择，噪声调频各路独立。

@@ -188,30 +188,45 @@ func TestStreamParserRecoversAfterInvalidChecksum(t *testing.T) {
 }
 
 func TestSignal06StartupPresets(t *testing.T) {
-	const twentyDB = "7E 15 06 90 00 04 00 00 4E 20 E3 7F"
-	const fiveDB = "7E 15 06 90 00 04 00 00 13 88 B6 7F"
+	frames := map[int]string{
+		1:  "7E 15 06 90 00 04 00 00 03 E8 66 7F",
+		5:  "7E 15 06 90 00 04 00 00 13 88 B6 7F",
+		10: "7E 15 06 90 00 04 00 00 27 10 1A 7F",
+		20: "7E 15 06 90 00 04 00 00 4E 20 E3 7F",
+	}
 	for _, tc := range []struct {
-		lowMHz, highMHz, pa, db int
-		frame                   string
+		lowMHz, highMHz, pa, toneDB, combDB, combNoteW int
 	}{
-		{300, 999, 1, 20, twentyDB},
-		{1000, 1999, 2, 20, twentyDB},
-		{2000, 3999, 3, 20, twentyDB},
-		{4000, 5999, 4, 5, fiveDB},
+		{300, 999, 1, 20, 5, 110},
+		{1000, 1999, 2, 20, 10, 0},
+		{2000, 3999, 3, 20, 10, 0},
+		{4000, 5999, 4, 5, 1, 0},
 	} {
 		for _, mhz := range []int{tc.lowMHz, tc.highMHz} {
 			pa, band, err := Signal6RouteForFrequency(mhz)
-			if err != nil || pa != tc.pa || band.StartupAttenuationDB != tc.db {
+			if err != nil || pa != tc.pa {
 				t.Fatalf("%d MHz route = %d, %+v, %v", mhz, pa, band, err)
 			}
-			frame, err := BuildFrame(6, 0x90, band.StartupAttenuationPayload(), 0)
-			if err != nil || Hex(frame) != tc.frame {
-				t.Fatalf("%d MHz attenuation = %s, %v", mhz, Hex(frame), err)
+			for _, mode := range []int{0x31, 0x32, 0x33, 0x28} {
+				db, noteW := tc.toneDB, 0
+				if mode == 0x28 {
+					db, noteW = tc.combDB, tc.combNoteW
+				}
+				preset := band.StartupForMode(mode)
+				if preset.StartupAttenuationDB != db || preset.PowerNoteW != noteW {
+					t.Fatalf("%d MHz mode %02X preset = %+v", mhz, mode, preset)
+				}
+				frame, err := BuildFrame(6, 0x90, preset.StartupAttenuationPayload(), 0)
+				if err != nil || Hex(frame) != frames[db] {
+					t.Fatalf("%d MHz mode %02X attenuation = %s, %v", mhz, mode, Hex(frame), err)
+				}
 			}
 		}
 	}
-	if SpecialBands()[4].StartupAttenuationPayload() != nil {
-		t.Fatal("unexpected Signal05 startup attenuation")
+	for _, mode := range []int{0x31, 0x32, 0x33, 0x28} {
+		if SpecialBands()[4].StartupForMode(mode).StartupAttenuationPayload() != nil {
+			t.Fatalf("unexpected Signal05 startup attenuation for mode %02X", mode)
+		}
 	}
 }
 

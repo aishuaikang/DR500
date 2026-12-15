@@ -7,21 +7,35 @@ const legacy = [[300,999],[1000,1999],[2000,3999],[4000,8000]]
 const bands = createBands({ legacy, special: { bands: [
   ...legacy.map(({lowMHz, highMHz}, index) => ({
     source: 6, lowMHz, highMHz: Math.min(highMHz, 5999), startupAttenuationDB: [20, 20, 20, 5][index],
+    combPreset: { startupAttenuationDB: [5, 10, 10, 1][index], powerNoteW: index === 0 ? 110 : undefined },
   })),
   {source: 5, lowMHz: 6000, highMHz: 8000},
 ] } });
 
 test("频段提示使用控制端的启动衰减值，切换到 Signal05 或取消选择时清除", () => {
   const selected = new Map();
-  const hint = () => specialBandHint(selectedBands(bands, selected, 49)[0]);
+  const hint = (mode = 49) => specialBandHint(selectedBands(bands, selected, mode)[0], mode);
   for (const [index, db] of [[0, 20], [2, 20], [3, 5], [1, 20]]) {
     toggleBand(selected, bands.special[index]);
     assert.ok(hint().endsWith(`启动前自动衰减 ${db} dB`));
   }
   toggleBand(selected, bands.special[1]);
   assert.doesNotMatch(hint(), /衰减/);
+  assert.doesNotMatch(hint(40), /衰减|功率/);
   toggleBand(selected, bands.special[4]);
   assert.doesNotMatch(hint(), /衰减/);
+  assert.doesNotMatch(hint(40), /衰减|功率/);
+});
+
+test("切换波形后按当前频段更新衰减，仅最低频段的梳状谱附带功率备注", () => {
+  for (const [index, toneDB, combDB] of [[0, 20, 5], [1, 20, 10], [2, 20, 10], [3, 5, 1]]) {
+    const band = bands.special[index];
+    for (const mode of [49, 40, 50, 51, 40, 49]) {
+      const hint = specialBandHint(band, mode);
+      assert.ok(hint.includes(`启动前自动衰减 ${mode === 40 ? combDB : toneDB} dB`), hint);
+      assert.equal(hint.includes("功率备注 110 W"), mode === 40 && index === 0, hint);
+    }
+  }
 });
 
 test("单音、双音、GFSK 和梳状谱共用一个选择，切换信号源和同源频段都会替换，重复点击取消", () => {

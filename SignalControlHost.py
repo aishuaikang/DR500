@@ -970,7 +970,7 @@ class MainWindow(QMainWindow):
             pa = 4
             if source == 6:
                 # 所有频点已校验为同一功放频段，每次启动只设置一次衰减。
-                pa, db, attenuation = signal6_startup_settings(frequencies[0])
+                pa, db, attenuation = signal6_startup_settings(frequencies[0], function)
                 if not self._send_command(source, 0x90, attenuation, f"Signal06 启动前自动衰减={db} dB"):
                     return
         except ProtocolError as exc:
@@ -1074,18 +1074,22 @@ class MainWindow(QMainWindow):
         self._update_route_hint()
 
     def _update_route_hint(self) -> None:
+        mode = self._special_mode()
+        is_comb = mode == 0x28
         try:
             source, frequencies = self._resolve_special_source()
-            if self._special_mode() == 0x28:
+            if is_comb:
                 parse_bandwidth_list(self.multi_bandwidth_edit.text(), len(frequencies))
             if source == 5:
                 text = "预计路由：Signal05 → 功放4（6～8GHz）"
                 text += "。界面填写实际6～8GHz输出频率，下发前自动减去5GHz。"
             else:
-                pa, db, _ = signal6_startup_settings(frequencies[0])
+                pa, db, _ = signal6_startup_settings(frequencies[0], mode)
                 band = ("300～999MHz", "1～2GHz", "2～4GHz", "4～6GHz")[pa - 1]
-                text = f"预计路由：Signal06 → 功放{pa}（{band}），全局独占。\n"
-                text += f"请先关闭其他信号链路。启动前自动设置衰减为 {db} dB。"
+                text = f"启动前自动设置衰减为 {db} dB。"
+                if is_comb and pa == 1:
+                    text += "功率备注 110 W。"
+                text += f"\nSignal06 → 功放{pa}（{band}），全局独占。请先关闭其他链路。"
             self.route_hint_label.setText(text)
             self.route_hint_label.setStyleSheet("")
         except ProtocolError as exc:

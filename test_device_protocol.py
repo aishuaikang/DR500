@@ -14,26 +14,39 @@ HEARTBEAT_REPLY = bytes.fromhex("7E 15 00 0A 00 00 E1 7F")
 VERSION_QUERY = bytes.fromhex("7E 15 00 0B 00 00 E0 7F")
 VERSION_REPLY = bytes.fromhex("7E 15 00 0B 00 02 03 01 DA 7F")
 SIGNAL06_ATTENUATION_20_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 4E 20 E3 7F")
+SIGNAL06_ATTENUATION_10_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 27 10 1A 7F")
 SIGNAL06_ATTENUATION_5_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 13 88 B6 7F")
+SIGNAL06_ATTENUATION_1_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 03 E8 66 7F")
 
 
 class DeviceProtocolTest(unittest.TestCase):
     def test_signal06_startup_attenuation(self):
-        for frequencies, expected_db, frame in (
-            ((300, 999, 1000, 1999, 2000, 3999), 20, SIGNAL06_ATTENUATION_20_DB),
-            ((4000, 5999), 5, SIGNAL06_ATTENUATION_5_DB),
+        frames = {
+            20: SIGNAL06_ATTENUATION_20_DB, 10: SIGNAL06_ATTENUATION_10_DB,
+            5: SIGNAL06_ATTENUATION_5_DB, 1: SIGNAL06_ATTENUATION_1_DB,
+        }
+        for pa, frequencies, standard_db, comb_db in (
+            (1, (300, 999), 20, 5),
+            (2, (1000, 1999), 20, 10),
+            (3, (2000, 3999), 20, 10),
+            (4, (4000, 5999), 5, 1),
         ):
             for frequency_mhz in frequencies:
-                with self.subTest(frequency_mhz=frequency_mhz):
-                    _, db, payload = signal6_startup_settings(frequency_mhz)
-                    self.assertEqual(db, expected_db)
-                    self.assertEqual(build_frame(6, 0x90, payload), frame)
+                for mode in (0x31, 0x32, 0x33, 0x28):
+                    with self.subTest(frequency_mhz=frequency_mhz, mode=mode):
+                        expected_db = comb_db if mode == 0x28 else standard_db
+                        route, db, payload = signal6_startup_settings(frequency_mhz, mode)
+                        self.assertEqual((route, db), (pa, expected_db))
+                        self.assertEqual(build_frame(6, 0x90, payload), frames[expected_db])
+                self.assertEqual(signal6_startup_settings(frequency_mhz)[1], standard_db)
         for frequency_mhz in (299, 6000):
             with self.assertRaises(ProtocolError):
-                signal6_startup_settings(frequency_mhz)
+                signal6_startup_settings(frequency_mhz, 0x28)
+        with self.assertRaises(ProtocolError):
+            signal6_startup_settings(500, 0x90)
 
     def test_manual_attenuation_retains_its_limits_and_precision(self):
-        for db in (5, 9.999, 40.001):
+        for db in (1, 5, 9.999, 40.001):
             with self.assertRaises(ProtocolError):
                 attenuation_payload_db(db)
         for db, value in ((10, 10000), (12.345, 12345), (40, 40000)):
