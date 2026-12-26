@@ -14,6 +14,9 @@ type WindowService struct {
 	mu                sync.Mutex
 	app               *application.App
 	controller        *Controller
+	interfaces        *InterfaceService
+	interfaceTray     *application.SystemTray
+	background        bool
 	notifyExitBlocked func()
 	logOwner          application.Window
 	logWindow         application.Window
@@ -71,14 +74,41 @@ func (service *WindowService) CloseWindow(name string) {
 }
 
 func (service *WindowService) shouldQuit() bool {
+	service.mu.Lock()
+	interfaces := service.interfaces
+	service.mu.Unlock()
+	if interfaces != nil && !interfaces.canQuit() {
+		service.quitBlocked()
+		return false
+	}
 	if service.controller.approveExit() {
 		return true
 	}
-	service.notifyExitBlocked()
+	service.quitBlocked()
 	return false
 }
 
+func (service *WindowService) quitBlocked() {
+	if service.notifyExitBlocked != nil {
+		service.notifyExitBlocked()
+	}
+	service.mu.Lock()
+	background := service.background
+	service.mu.Unlock()
+	if background && service.app != nil {
+		_ = service.OpenOperation()
+	}
+}
+
 func (service *WindowService) onOperationClosing(event *application.WindowEvent) {
+	service.mu.Lock()
+	background := service.background
+	service.mu.Unlock()
+	if background {
+		event.Cancel()
+		service.hideOperation()
+		return
+	}
 	if !service.shouldQuit() {
 		event.Cancel()
 	}
@@ -90,7 +120,7 @@ func (service *WindowService) window(name string) application.Window {
 		defer service.mu.Unlock()
 		return service.detailWindow
 	}
-	if name != "operation" && name != "logs" {
+	if name != "operation" && name != "logs" && name != "maintenance" && name != "interface-settings" {
 		return nil
 	}
 	window, _ := service.app.Window.GetByName(name)

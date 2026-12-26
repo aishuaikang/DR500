@@ -26,6 +26,7 @@ func noiseTimer(c *Controller, address int) *time.Timer {
 func TestNoiseDefaultFrequencyRanges(t *testing.T) {
 	cards := NewController().GetState().Legacy
 	want := []LegacyFrequencyInput{{1, 750, 800}, {2, 1500, 1550}, {3, 2400, 2450}, {4, 5600, 5650}}
+	bounds := [4][2]int{{300, 1000}, {1000, 2000}, {2000, 4000}, {4000, 8000}}
 	if len(cards) != len(want) {
 		t.Fatalf("期望 %d 路噪声调频，实际 %d 路", len(want), len(cards))
 	}
@@ -33,6 +34,9 @@ func TestNoiseDefaultFrequencyRanges(t *testing.T) {
 		got := LegacyFrequencyInput{card.Address, card.StartMHz, card.StopMHz}
 		if got != want[i] {
 			t.Errorf("默认频段应为 %+v，实际 %+v", want[i], got)
+		}
+		if card.LowMHz != bounds[i][0] || card.HighMHz != bounds[i][1] {
+			t.Errorf("Signal%02d公布的噪声频段错误：%d～%d", card.Address, card.LowMHz, card.HighMHz)
 		}
 	}
 }
@@ -72,6 +76,44 @@ func TestNoiseSingleChannelUsesItsOwnAddress(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestNoiseUpdatedUpperBoundsAcceptTwentyMHz(t *testing.T) {
+	c, device := enginePipeController(t)
+	for _, test := range []struct {
+		address, highMHz int
+		payload          string
+	}{
+		{1, 1000, "01 01 03 D4 03 E8"},
+		{2, 2000, "01 02 07 BC 07 D0"},
+		{3, 4000, "01 03 0F 8C 0F A0"},
+		{4, 8000, "01 04 1F 2C 1F 40"},
+	} {
+		if err := c.LegacyFrequency(test.address, test.highMHz-19, test.highMHz); err == nil || !strings.Contains(err.Error(), "带宽至少 20 MHz") {
+			t.Fatalf("Signal%02d的19MHz频段未被明确拒绝：%v", test.address, err)
+		}
+		if err := c.LegacyFrequency(test.address, test.highMHz-19, test.highMHz+1); err == nil || !strings.Contains(err.Error(), "频率必须在") {
+			t.Fatalf("Signal%02d上界+1频段未被明确拒绝：%v", test.address, err)
+		}
+		finished := make(chan error, 1)
+		go func() { finished <- c.LegacyFrequency(test.address, test.highMHz-20, test.highMHz) }()
+		expectNoiseFrame(
+			t,
+			device,
+			test.address,
+			0x28,
+			test.payload,
+		)
+		if err := engineTaskResult(t, finished); err != nil {
+			t.Fatal(err)
+		}
+		writeDeviceFrame(t, device, test.address, 0x28, []byte{0, byte(test.address), 0})
+		waitForState(t, c, func(state Snapshot) bool {
+			card := state.Legacy[test.address-1]
+			return card.FrequencyResult == "success" && card.StartMHz == test.highMHz-20 && card.StopMHz == test.highMHz
+		})
+	}
+	expectOutputQuiet(t, device, 20*time.Millisecond)
 }
 
 func TestNoiseMultiChannelUsesBroadcastAddress(t *testing.T) {

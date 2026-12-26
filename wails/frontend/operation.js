@@ -3,17 +3,21 @@ import "./vendor/webawesome/components/select/select.js";
 import "./vendor/webawesome/components/option/option.js";
 import * as api from "./api.js";
 import { createOutputDisplay } from "./output-display.js";
-import { narrowStartupHint, outputState, stopTargets } from "./output-state.js";
+import { narrowStartupHint } from "./output-state.js";
 import { createCountdown } from "./output-timing.js";
 import { renderConnectionFields, renderDeviceVersion } from "./connection-fields.js";
 import { bindFieldChecks, frequencyError, integerError, NOISE_BANDWIDTH_HINT, setFieldError, validateFields } from "./frequency-fields.js";
 import { createPointEditor, DEFAULT_BANDWIDTH } from "./point-editor.js";
 import { createCombPreview } from "./comb-preview.js";
-import { NARROW_SETTLE_MS, startConfiguredOutput } from "./frequency-ack.js";
+import { DEFENSE_MODES, DEFENSE_NOISE_PRESETS, aimedNoiseRange } from "./defense-modes.js";
+import { buildOutputRequest } from "./output-request.js";
+import { activeRun, controlSource, interfaceOutputState, plannedOutputNames } from "./interface-view.js";
+import { createPowerAmplifierDisplay } from "./power-amplifiers.js";
 
-import { COMB_MODE, NOISE_FM_MODE, SPECIAL_SOURCES, createBands, hasEditableOffset, selectedBands, sourceName, specialBandHint, specialRequest, toggleBand } from "./output-bands.js";
+import { COMB_MODE, NOISE_FM_MODE, SPECIAL_SOURCES, createBands, hasEditableOffset, selectedBands, sourceName, specialBandHint, toggleBand } from "./output-bands.js";
 
 const element = (id) => document.getElementById(id);
+const renderPowerAmplifiers = createPowerAmplifierDisplay(element("power-amplifiers"));
 const combPreview = createCombPreview(element("comb-preview"));
 const editors = new Map(SPECIAL_SOURCES.map((source) => [
   source, createPointEditor(element(`signal0${source}-multi-fields`), source),
@@ -22,11 +26,14 @@ const selected = new Map();
 const drafts = new Map();
 let bands;
 let currentState;
+let currentInterfaceState;
 const pending = { connection: false, start: false, stop: false, window: false };
 const exitBlockedMessage = "请先关闭当前输出，待设备确认后再退出";
-let startup;
-const ackSubscribers = new Set();
 let selectedWaveform = NOISE_FM_MODE;
+let selectedDefenseMode = "";
+let manualNoiseDrafts;
+let aimedRange;
+let aimedError = "";
 const display = createOutputDisplay(element("output-display"));
 const updateCountdown = createCountdown((clocks) => {
   if (!currentState || !bands) return;
@@ -35,14 +42,15 @@ const updateCountdown = createCountdown((clocks) => {
   const deadlines = clocks.map((clock) => Date.parse(clock.deadline)).filter(Number.isFinite);
   const remaining = deadlines.length ? (Math.max(...deadlines) - Date.now()) / 1000 : null;
   const running = phase === "running";
-  const count = running ? clocks.length : activeBands().length + selectedNarrowChannels().length;
-  const waveLabel = element("waveform-group").querySelector('[aria-pressed="true"]')?.textContent.trim();
+  const run = activeRun(currentInterfaceState?.run) ? currentInterfaceState.run : undefined;
+  const count = running ? clocks.length : run ? plannedOutputNames(run.plan).length : activeBands().length + selectedNarrowChannels().length;
+  const waveLabel = run?.plan?.label || defenseMode()?.label || element("waveform-group").querySelector('[aria-pressed="true"]')?.textContent.trim();
   const hasWaveform = running ? clocks.some(({ id }) => !id.startsWith("narrow-status-")) : activeBands().length;
-  const mode = hasWaveform || !count ? waveLabel : "窄带";
+  const mode = run || hasWaveform || !count ? waveLabel : "窄带";
   display({
     phase, mode: mode || "未选波形",
     summary: count ? count + (running ? " 路输出" : " 路已选") : "未选通道",
-    duration: integerError(duration) ? null : Number(duration.value), remaining,
+    duration: run ? run.plan?.durationSeconds : integerError(duration) ? null : Number(duration.value), remaining,
   });
 });
 
@@ -58,17 +66,106 @@ function initializeBands(state) {
   renderBandOptions();
   renderFields();
 }
-function subscribeAck(subscriber) {
-  ackSubscribers.add(subscriber);
-  return () => ackSubscribers.delete(subscriber);
+function outputState(state, activity = {}) {
+  return interfaceOutputState(state, currentInterfaceState?.run, activity);
+}
+
+function renderInterfaceState(state) {
+  if (!state) return;
+  const sameInstance = state.instanceId === currentInterfaceState?.instanceId;
+  if (sameInstance && Number(state.seq) < Number(currentInterfaceState.seq)) return;
+  currentInterfaceState = state;
+  if (state.device) renderState(state.device);
+  else if (currentState) renderOutputActions();
+  const source = element("control-source");
+  const run = activeRun(state.run);
+  source.hidden = !run && !state.owner && !state.storageError;
+  source.textContent = state.storageError || `控制来源：${controlSource(state.run, state.owner)}${run ? " · 实际输出以后台任务为准" : ""}`;
+  source.dataset.tone = state.storageError ? "error" : "neutral";
 }
 
 function waveform() {
-  return selectedWaveform;
+  return defenseMode()?.waveform ?? selectedWaveform;
 }
 
 function isNoiseFM() {
   return waveform() === NOISE_FM_MODE;
+}
+
+function defenseMode() {
+  return DEFENSE_MODES.find(({ id }) => id === selectedDefenseMode);
+}
+
+function isFixedNoiseMode() {
+  return !!selectedDefenseMode && selectedDefenseMode !== "comb";
+}
+
+function renderModeChoices() {
+  for (const button of element("waveform-group").children) {
+    button.setAttribute("aria-pressed", String(Number(button.value) === selectedWaveform));
+  }
+  for (const button of element("defense-mode-group").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.defenseMode === selectedDefenseMode));
+  }
+  element("aimed-frequency-settings").hidden = selectedDefenseMode !== "aimed";
+}
+
+function restoreManualNoiseDrafts() {
+  if (!manualNoiseDrafts) return;
+  for (const band of bands.noise) {
+    const { draft, enabled } = manualNoiseDrafts.get(band.source);
+    Object.assign(drafts.get(band), draft);
+    if (enabled) selected.set(band.source, band);
+    else selected.delete(band.source);
+  }
+  manualNoiseDrafts = undefined;
+}
+
+function updateDefenseFrequencies() {
+  for (const band of bands.noise) {
+    const preset = DEFENSE_NOISE_PRESETS.find(({ source }) => source === band.source);
+    if (!preset) continue;
+    Object.assign(drafts.get(band), { startMHz: String(preset.startMHz), stopMHz: String(preset.stopMHz) });
+    selected.set(band.source, band);
+  }
+  aimedRange = undefined;
+  aimedError = "";
+  if (selectedDefenseMode !== "aimed") return;
+  const center = element("center-frequency-defense");
+  try {
+    aimedRange = aimedNoiseRange(bands.noise, center.value);
+    const band = bands.noise.find(({ source }) => source === aimedRange.source);
+    Object.assign(drafts.get(band), { startMHz: String(aimedRange.startMHz), stopMHz: String(aimedRange.stopMHz) });
+  } catch (error) {
+    aimedError = error.message;
+  }
+  setFieldError(center, String(center.value ?? "").trim() ? aimedError : "");
+  const route = element("aimed-route");
+  const shifted = aimedRange && (aimedRange.startMHz !== Number(center.value) - 40);
+  route.textContent = aimedRange
+    ? `${sourceName(aimedRange.source)}：${aimedRange.startMHz}–${aimedRange.stopMHz} MHz${shifted ? "（已贴合频段边界）" : ""}，其他三路保持固定频段`
+    : "输入 300–8000 MHz 内的整数频点，靠近边界时自动平移频段";
+}
+
+function selectDefenseMode(id) {
+  if (!bands || outputState(currentState, pending).locked) return;
+  saveBandDraft();
+  const next = selectedDefenseMode === id ? "" : id;
+  if (isFixedNoiseMode() && (!next || next === "comb")) restoreManualNoiseDrafts();
+  if (next && next !== "comb" && !manualNoiseDrafts) {
+    manualNoiseDrafts = new Map(bands.noise.map((band) => [band.source, {
+      draft: { ...drafts.get(band) }, enabled: selected.get(band.source) === band,
+    }]));
+  }
+  selectedDefenseMode = next;
+  selectedWaveform = 0;
+  aimedError = "";
+  aimedRange = undefined;
+  if (isFixedNoiseMode()) updateDefenseFrequencies();
+  renderModeChoices();
+  renderBandOptions();
+  renderFields();
+  setError("output-error");
 }
 
 function activeBands() {
@@ -90,7 +187,7 @@ function renderBandOptions() {
     button.setAttribute("aria-pressed", String(selected.get(band.source) === band));
     const label = document.createElement("small");
     label.textContent = sourceName(band.source);
-    button.append(`${band.lowMHz}–${band.highMHz}`, label);
+    button.append(`${band.lowMHz}–${band.displayHighMHz}`, label);
     button.addEventListener("click", () => {
       saveBandDraft();
       toggleBand(selected, band);
@@ -142,6 +239,7 @@ function renderNoiseRows() {
   container.hidden = !isNoiseFM();
   container.replaceChildren();
   if (container.hidden) return;
+  const fixed = isFixedNoiseMode();
   const header = document.createElement("div");
   header.className = "noise-head";
   header.setAttribute("aria-hidden", "true");
@@ -152,12 +250,14 @@ function renderNoiseRows() {
     const draft = drafts.get(band);
     const row = document.createElement("section");
     row.className = "noise-frequency-row";
+    row.classList.toggle("is-fixed", fixed);
     row.dataset.source = String(source);
     row.innerHTML = `
       <label><input type="checkbox" class="noise-select">${sourceName(source)}</label>
       <span class="noise-range">${lowMHz}–${highMHz}</span>`;
     const checkbox = row.querySelector(".noise-select");
     checkbox.checked = selected.get(source) === band;
+    checkbox.disabled = fixed;
     const inputs = [];
     for (const [className, label, value] of [
       ["noise-start", "起始频率", draft.startMHz],
@@ -170,6 +270,8 @@ function renderNoiseRows() {
       input.min = lowMHz;
       input.max = highMHz;
       input.required = true;
+      input.toggleAttribute("readonly", fixed);
+      input.toggleAttribute("without-steppers", fixed);
       input.value = value;
       row.append(input);
       inputs.push(input);
@@ -212,7 +314,7 @@ function renderFields() {
   const active = activeBands();
   const count = active.length;
   element("band-hint").textContent = noise
-    ? `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
+    ? isFixedNoiseMode() ? "四路固定频段　·　不可手动修改" : `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
     : mode ? specialBandHint(active[0], mode) : "";
   const settings = element("frequency-settings");
   settings.hidden = noise || !count;
@@ -233,6 +335,7 @@ function renderFields() {
     } else {
       center.min = band.lowMHz;
       center.max = band.highMHz;
+      center.dataset.displayHighMHz = String(band.displayHighMHz);
       center.value = draft.centerMHz;
       setFieldError(center, frequencyError(center));
     }
@@ -258,6 +361,7 @@ function activeInputs() {
 }
 
 function selectionError() {
+  if (aimedError) return aimedError;
   if (!bands || (!selectedNarrowChannels().length && !activeBands().length)) {
     return "请勾选窄带通道，或选择波形和频段";
   }
@@ -276,25 +380,29 @@ function renderOutputActions() {
     button.querySelector("wa-icon").src = `./assets/icons/${locked ? "square" : "play"}.svg`;
   }
   button.querySelector("span").textContent = label;
-  button.disabled = !connected || phase === "stopping" || (!locked && (!!error || selectionBusy() || pending.connection));
+  const remoteOwner = currentInterfaceState?.owner && currentInterfaceState.owner.transport !== "local";
+  button.disabled = phase === "stopping" || (locked ? pending.stop :
+    !connected || !!error || selectionBusy() || pending.connection || remoteOwner || !!currentInterfaceState?.storageError);
   if ((!locked || !connected) && element("output-error").textContent === exitBlockedMessage) setError("output-error");
   element("configuration").inert = locked;
   element("lock-notice").hidden = !locked;
   element("tidy-comb").inert = locked;
-  element("window-close").classList.toggle("is-locked", locked);
-  element("window-close").title = locked ? "请先关闭当前输出再退出" : "关闭窗口";
+  element("window-close").title = "收起到托盘，服务继续运行";
   const hint = element("action-hint");
   hint.textContent = locked ? "" : combPreview.message() || (!connected ? "连接设备后可启动输出" : error);
   const narrow = selectedNarrowChannels();
   if (phase === "starting" && activeBands().length) {
     hint.textContent = narrowStartupHint(currentState, narrow);
   }
-  hint.dataset.tone = combPreview.message() ? "error" : "neutral";
+  if (!locked && remoteOwner) hint.textContent = `控制权由 ${controlSource(null, currentInterfaceState.owner)} 持有`;
+  if (currentInterfaceState?.storageError) hint.textContent = currentInterfaceState.storageError;
+  hint.dataset.tone = combPreview.message() || aimedError ? "error" : "neutral";
   hint.hidden = !hint.textContent;
-  const names = [...activeBands().map(({ source }) => sourceName(source)),
+  const run = activeRun(currentInterfaceState?.run) ? currentInterfaceState.run : undefined;
+  const names = locked && run ? plannedOutputNames(run.plan) : [...activeBands().map(({ source }) => sourceName(source)),
     ...narrow.map((address) => "PA" + address)];
   const selection = element("selection");
-  selection.textContent = `已选 ${names.length} 路`;
+  selection.textContent = `${locked ? "任务" : "已选"} ${names.length} 路`;
   for (const name of names) {
     const chip = document.createElement("span");
     chip.textContent = name;
@@ -335,10 +443,10 @@ function renderState(state) {
   if (currentState && Number(state.revision) < Number(currentState.revision)) return;
   const previous = currentState;
   currentState = state;
+  renderPowerAmplifiers(state);
 
   const connection = state.connection ?? {};
   const phase = connection.phase ?? "disconnected";
-  if (phase !== "connected") startup?.controller.abort();
   const labels = { disconnected: "未连接", connecting: "连接中", reconnecting: "正在重连", connected: "TCP 已连接" };
   const status = element("connection-status");
   status.textContent = labels[phase] ?? "未连接";
@@ -366,7 +474,6 @@ function renderState(state) {
   renderOutputActions();
   renderOutputStatus(state);
 
-  for (const subscriber of ackSubscribers) subscriber(state);
 }
 
 function selectedNarrowChannels() {
@@ -383,59 +490,29 @@ function noiseFrequencyEntries() {
   }));
 }
 
-async function startSelectedOutput(signal) {
-  // Snapshot the whole selection before waiting for any device responses.
-  const narrow = selectedNarrowChannels();
-  const durationSeconds = Number(element("duration-seconds").value);
+function selectedOutputRequest() {
   const [band] = activeBands();
-  const request = { narrow, durationSeconds, clearNarrow: currentState.narrow.some((channel) => channel.enabled) };
-  if (band && isNoiseFM()) {
-    request.noise = noiseFrequencyEntries();
-  } else if (band) {
-    saveBandDraft();
-    request.special = specialRequest(waveform(), band, drafts.get(band), durationSeconds, element("offset-khz").value);
-  }
-  await startConfiguredOutput(request, api, subscribeAck, signal);
-}
-
-async function guardedStartup(signal) {
-  await api.beginOutputStartup();
-  try {
-    signal.throwIfAborted();
-    await startSelectedOutput(signal);
-  } finally {
-    await api.endOutputStartup();
-    renderState(await api.getState());
-  }
+  saveBandDraft();
+  return buildOutputRequest({
+    defense: selectedDefenseMode, waveform: waveform(), band, draft: band ? drafts.get(band) : undefined,
+    durationSeconds: element("duration-seconds").value, narrowChannels: selectedNarrowChannels(),
+    noise: isNoiseFM() ? noiseFrequencyEntries() : [], centerMHz: element("center-frequency-defense").value,
+    offsetKHz: element("offset-khz").value,
+  });
 }
 
 async function beginStartup() {
-  const controller = new AbortController();
-  const task = guardedStartup(controller.signal);
-  startup = { controller, task };
-  try {
-    await task;
-  } catch (error) {
-    if (!controller.signal.aborted) throw error;
-  } finally {
-    startup = undefined;
-  }
+  const request = selectedOutputRequest();
+  await api.previewOutput(request);
+  const result = await api.startOutput(request);
+  if (result?.code && !["OK", "IN_PROGRESS"].includes(result.code)) throw new Error(result.message || result.code);
+  renderInterfaceState(await api.getInterfaceState());
 }
 
 async function stopSelectedOutput() {
-  if (startup) {
-    const { controller, task } = startup;
-    controller.abort();
-    // Wait for any in-flight write before taking the snapshot of stop targets.
-    await Promise.allSettled([task]);
-  }
-  const targets = stopTargets(await api.getState());
-  const stops = [];
-  if (targets.narrow) stops.push(api.stopOutputNarrowband());
-  if (targets.noise.length) stops.push(api.batchLegacyEnable(targets.noise, false));
-  for (const source of targets.special) stops.push(api.stopSpecial(source));
-  const errors = (await Promise.allSettled(stops)).filter((r) => r.status === "rejected");
-  if (errors.length) throw new Error(errors.map(({ reason }) => reason?.message ?? String(reason)).join("；"));
+  const result = await api.stopOutput();
+  if (result?.code && !["OK", "IN_PROGRESS"].includes(result.code)) throw new Error(result.message || result.code);
+  renderInterfaceState(await api.getInterfaceState());
 }
 
 async function perform(action, errorId, activity) {
@@ -459,17 +536,12 @@ async function perform(action, errorId, activity) {
 }
 
 function bindEvents() {
-  element("narrow-hint").title = `同时选择波形时，窄带开启确认后等待 ${NARROW_SETTLE_MS} 毫秒再启动波形流程`;
+  element("narrow-hint").title = "同时选择波形时，由后台等待窄带开启确认后启动所选波形";
   element("window-minimize").addEventListener("click", () => perform(() => api.minimizeWindow("operation"), "connection-error"));
   element("window-maximize").addEventListener("click", () => perform(() => api.toggleMaximizeWindow("operation"), "connection-error"));
-  element("window-close").addEventListener("click", () => {
-    if (outputState(currentState ?? {}, pending).locked) {
-      setError("output-error", exitBlockedMessage);
-    } else {
-      perform(() => api.closeWindow("operation"), "output-error");
-    }
-  });
+  element("window-close").addEventListener("click", () => perform(() => api.closeWindow("operation"), "output-error"));
   api.onExitBlocked((message) => setError("output-error", message));
+  api.onInterfaceError((message) => setError("output-error", message));
   element("connect-button").addEventListener("click", () => element("connection-form").requestSubmit());
   element("connection-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -491,6 +563,8 @@ function bindEvents() {
   element("disconnect-button").addEventListener("click", () => perform(() => api.disconnect(), "connection-error", "connection"));
   element("version-query").addEventListener("click", () => perform(api.queryDeviceVersion, "connection-error"));
   element("open-logs").addEventListener("click", () => perform(api.openLogs, "connection-error", "window"));
+  element("open-maintenance").addEventListener("click", () => perform(api.openMaintenance, "output-error", "window"));
+  element("open-interface-settings").addEventListener("click", () => perform(api.openInterfaceSettings, "output-error", "window"));
   element("connection-form").addEventListener("input", () => {
     setError("connection-error");
     renderAddress();
@@ -499,18 +573,41 @@ function bindEvents() {
   const group = element("waveform-group");
   group.addEventListener("click", (event) => {
     const button = event.target.closest("wa-button");
-    if (!bands || !button) return;
+    if (!bands || !button || outputState(currentState, pending).locked) return;
     saveBandDraft();
+    restoreManualNoiseDrafts();
     const mode = Number(button.value);
     selectedWaveform = mode === selectedWaveform ? 0 : mode;
-    for (const option of group.children) option.setAttribute("aria-pressed", String(Number(option.value) === selectedWaveform));
+    selectedDefenseMode = "";
+    aimedError = "";
+    aimedRange = undefined;
+    renderModeChoices();
     renderBandOptions();
     renderFields();
     setError("output-error");
   });
+  const defenseGroup = element("defense-mode-group");
+  defenseGroup.replaceChildren(...DEFENSE_MODES.map(({ id, label }) => {
+    const button = document.createElement("wa-button");
+    button.type = "button";
+    button.appearance = "outlined";
+    button.dataset.defenseMode = id;
+    button.setAttribute("aria-pressed", "false");
+    button.textContent = label;
+    return button;
+  }));
+  defenseGroup.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-defense-mode]");
+    if (button) selectDefenseMode(button.dataset.defenseMode);
+  });
   bindFieldChecks(element("output-form"));
   element("output-form").addEventListener("input", ({ target }) => {
     setError("output-error");
+    if (target.id === "center-frequency-defense" && selectedDefenseMode === "aimed") {
+      updateDefenseFrequencies();
+      renderNoiseRows();
+      renderOutputActions();
+    }
     if (target.id === "duration-seconds") updateCountdown(currentState);
     if (target.closest(".point-editor")) {
       updateCombPreview();
@@ -555,8 +652,10 @@ async function start() {
     .map((name) => customElements.whenDefined(name)));
   bindEvents();
   api.onState(renderState);
+  api.onInterfaceState(renderInterfaceState);
   try {
     renderState(await api.getState());
+    renderInterfaceState(await api.getInterfaceState());
   } catch (error) {
     setError("output-error", `无法读取设备状态：${error instanceof Error ? error.message : String(error)}`);
   }

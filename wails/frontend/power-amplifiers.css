@@ -1,0 +1,25 @@
+.power-amplifier-panel { display: flex; align-items: center; flex: none; min-width: 0; min-height: 48px; gap: 12px; padding: 5px 10px; border: 1px solid #d9e0e9; border-radius: 6px; background: #f9fbfd; }
+.power-panel-heading { flex: none; }
+.power-panel-heading h2 { font-size: 12px; font-weight: 600; color: #52657b; white-space: nowrap; }
+.power-panel-heading > span { display: none; }
+.power-amplifier-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); flex: 1; min-width: 0; gap: 8px; }
+.power-amplifier-card { position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 0 6px; min-width: 0; padding-left: 12px; border-left: 1px solid #dce3eb; }
+.power-amplifier-heading, .power-amplifier-values { display: contents; }
+.power-amplifier-heading h3 { grid-column: 1; grid-row: 1; font-size: 10px; line-height: 18px; font-weight: 500; color: #5b6c80; white-space: nowrap; }
+.power-amplifier-values > strong { grid-column: 2; grid-row: 1; font: 650 16px/18px "Bahnschrift", "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; color: #214d83; white-space: nowrap; text-align: right; }
+.power-amplifier-values > strong > small { font-size: 10px; font-weight: 500; }
+.power-amplifier-electrical { grid-column: 1; grid-row: 2; display: flex; gap: 6px; font: 9px/16px var(--wa-font-family-code); color: #7a8797; white-space: nowrap; }
+.power-amplifier-status { grid-column: 2; grid-row: 2; justify-self: end; display: inline-flex; align-items: center; gap: 3px; font-size: 9px; line-height: 16px; color: #7c8898; white-space: nowrap; }
+.power-amplifier-status::before { content: ""; flex: none; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.power-amplifier-status[data-tone="success"] { color: #28744f; }
+.power-amplifier-status[data-tone="warning"] { color: #946b16; }
+.power-amplifier-status[data-tone="error"] { color: #b34a36; }
+.power-amplifier-card[data-history="true"] .power-amplifier-values > strong { color: #7b8797; }
+.power-amplifier-updated { display: none; }
+@media (max-width:1050px) {
+  .power-amplifier-panel { gap: 8px; padding-inline: 8px; }
+  .power-amplifier-grid { gap: 8px; }
+  .power-amplifier-card { padding-left: 8px; column-gap: 4px; }
+  .power-amplifier-electrical { gap: 4px; font-size: 8px; }
+  .power-amplifier-values > strong { font-size: 15px; }
+}

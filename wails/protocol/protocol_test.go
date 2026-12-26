@@ -95,19 +95,29 @@ func TestCombRanges(t *testing.T) {
 }
 
 func TestNoiseBandwidthRange(t *testing.T) {
-	for address, band := range LegacyBands {
-		for _, width := range []int{0, 49, 50, 51, 100, 199, 200, 201, 400, band.HighMHz - band.LowMHz} {
-			entry := LegacyFrequencyEntry{Address: address, StartMHz: band.HighMHz - width, StopMHz: band.HighMHz}
+	if MinNoiseBandwidthMHz != 20 {
+		t.Fatalf("噪声最小带宽应为20MHz，实际%d", MinNoiseBandwidthMHz)
+	}
+	for _, bounds := range []struct{ address, lowMHz, highMHz int }{
+		{1, 300, 1000}, {2, 1000, 2000}, {3, 2000, 4000}, {4, 4000, 8000},
+	} {
+		address, lowMHz, highMHz := bounds.address, bounds.lowMHz, bounds.highMHz
+		band := LegacyBands[address]
+		if band.LowMHz != lowMHz || band.HighMHz != highMHz {
+			t.Errorf("Signal%02d噪声频段错误：%+v", address, band)
+		}
+		for _, width := range []int{0, 19, 20, 21, 49, 50, 51, 100, 199, 200, 201, 400, highMHz - lowMHz} {
+			entry := LegacyFrequencyEntry{Address: address, StartMHz: highMHz - width, StopMHz: highMHz}
 			data, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry})
-			valid := width >= 50
+			valid := width >= 20
 			if valid != (err == nil) || valid != (data != nil) {
 				t.Errorf("Signal%02d 带宽 %d MHz: %v, %v", address, width, data, err)
 			}
 		}
 		for _, entry := range []LegacyFrequencyEntry{
-			{address, band.LowMHz - 1, band.HighMHz},
-			{address, band.LowMHz, band.HighMHz + 1},
-			{address, band.HighMHz, band.LowMHz},
+			{address, lowMHz - 1, highMHz},
+			{address, lowMHz, highMHz + 1},
+			{address, highMHz, lowMHz},
 		} {
 			if data, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry}); err == nil || data != nil {
 				t.Errorf("无效频段不应通过校验：%+v", entry)
@@ -279,22 +289,31 @@ func TestExternalRoutingAndCommandValues(t *testing.T) {
 }
 
 func TestLegacyNoiseFrequencyBoundaries(t *testing.T) {
-	for _, entry := range []LegacyFrequencyEntry{
-		{Address: 1, StartMHz: 300, StopMHz: 350},
-		{Address: 1, StartMHz: 799, StopMHz: 999},
-		{Address: 4, StartMHz: 4000, StopMHz: 4200},
-		{Address: 4, StartMHz: 7950, StopMHz: 8000},
+	for _, bounds := range []struct {
+		address, lowMHz, highMHz int
+		upperPayload             string
+	}{
+		{1, 300, 1000, "01 01 03 D4 03 E8"},
+		{2, 1000, 2000, "01 02 07 BC 07 D0"},
+		{3, 2000, 4000, "01 03 0F 8C 0F A0"},
+		{4, 4000, 8000, "01 04 1F 2C 1F 40"},
 	} {
-		if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry}); err != nil {
-			t.Fatalf("valid Signal%02d noise-FM range was rejected: %v", entry.Address, err)
+		entry := LegacyFrequencyEntry{bounds.address, bounds.highMHz - 20, bounds.highMHz}
+		data, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry})
+		if err != nil || Hex(data) != bounds.upperPayload {
+			t.Fatalf("Signal%02d新上限的20MHz频段编码错误：%s / %v", bounds.address, Hex(data), err)
 		}
-	}
-	for _, entry := range []LegacyFrequencyEntry{
-		{Address: 1, StartMHz: 299, StopMHz: 349},
-		{Address: 4, StartMHz: 7951, StopMHz: 8001},
-	} {
-		if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{entry}); err == nil {
-			t.Fatalf("invalid Signal%02d noise-FM range was accepted", entry.Address)
+		if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{{bounds.address, bounds.lowMHz, bounds.lowMHz + 20}}); err != nil {
+			t.Fatalf("Signal%02d合法下界与20MHz宽度被拒绝：%v", bounds.address, err)
+		}
+		for _, invalid := range []LegacyFrequencyEntry{
+			{bounds.address, bounds.lowMHz - 1, bounds.lowMHz + 19},
+			{bounds.address, bounds.highMHz - 19, bounds.highMHz},
+			{bounds.address, bounds.highMHz - 19, bounds.highMHz + 1},
+		} {
+			if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{invalid}); err == nil {
+				t.Fatalf("Signal%02d接受越界或不足20MHz频段：%+v", bounds.address, invalid)
+			}
 		}
 	}
 }

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN" class="wa-theme-default wa-palette-default wa-light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>DR500 接口设置</title>
+    <link rel="stylesheet" href="/vendor/webawesome/styles/themes/default.css" />
+    <link rel="stylesheet" href="./shared.css" />
+    <link rel="stylesheet" href="./interfaces.css" />
+    <script type="module" src="/vendor/webawesome/webawesome.loader.js"></script>
+    <script type="module" src="/vendor/webawesome/translations/zh-cn.js"></script>
+    <script type="module" src="./interface-settings.js"></script>
+  </head>
+  <body>
+    <div class="interface-shell">
+      <header class="app-header interface-header">
+        <div class="brand"><img class="app-mark" src="./assets/dr500.svg" alt="" /><strong>DR500</strong></div>
+        <h1>接口设置</h1>
+        <span class="interface-header-id" id="settings-device-id">接口服务</span>
+        <wa-button id="open-maintenance" size="s" appearance="plain">运维台</wa-button>
+        <div class="window-controls" role="group" aria-label="窗口控制">
+          <wa-button id="window-minimize" class="window-control" appearance="plain" aria-label="最小化窗口"><wa-icon src="./assets/icons/minus.svg"></wa-icon></wa-button>
+          <wa-button id="window-maximize" class="window-control" appearance="plain" aria-label="最大化或还原窗口"><wa-icon src="./assets/icons/square.svg"></wa-icon></wa-button>
+          <wa-button id="window-close" class="window-control" appearance="plain" aria-label="关闭设置窗口"><wa-icon src="./assets/icons/x.svg"></wa-icon></wa-button>
+        </div>
+      </header>
+      <main class="settings-main">
+        <nav class="settings-tabs" role="tablist" aria-label="接口设置分类">
+          <button role="tab" type="button" id="tab-tcp" aria-controls="panel-tcp" aria-selected="true" data-panel="tcp">TCP</button>
+          <button role="tab" type="button" id="tab-mqtt" aria-controls="panel-mqtt" aria-selected="false" data-panel="mqtt">MQTT</button>
+        </nav>
+        <form id="settings-form" class="settings-content" novalidate>
+          <section id="panel-tcp" role="tabpanel" aria-labelledby="tab-tcp">
+            <div class="settings-heading"><h2>连接 TCP 上级</h2><p>本程序主动连接上级，在同一连接中接收命令、回复结果并上报状态。</p></div>
+            <div class="connection-status-line"><span id="settings-tcp-phase" class="service-badge">未启用</span><span id="settings-tcp-address">—</span><span id="settings-tcp-message">等待配置</span></div>
+            <div class="settings-fields" data-fields="tcp"></div>
+            <p class="connection-note">连接口令由双方约定，用于 TCP 会话认证，与上级网页登录无关。上级接受连接后，发送一次认证请求。</p>
+            <details class="connection-example"><summary>查看上级接入示例</summary><pre>{
+  "version": 1, "type": "request", "id": "open-1",
+  "clientId": "upstream-01", "method": "session.open",
+  "params": { "token": "&lt;双方约定的连接口令&gt;" }
+}</pre><p>发送时添加 4 字节大端长度头，内容为 UTF-8 JSON 字节数。认证后每 2 秒发送心跳，详见对接协议。</p></details>
+          </section>
+          <section id="panel-mqtt" role="tabpanel" aria-labelledby="tab-mqtt" hidden>
+            <div class="settings-heading"><h2>连接 MQTT</h2><p>填写 Broker 地址与账号。TCP 和 MQTT 可同时启用。</p></div>
+            <div class="connection-status-line"><span id="settings-mqtt-phase" class="service-badge">未启用</span><span id="settings-mqtt-address">—</span><span id="settings-mqtt-message">等待配置</span></div>
+            <div class="settings-fields" data-fields="mqtt"></div>
+          </section>
+        </form>
+      </main>
+      <footer class="interface-footer">
+        <div class="footer-message"><p id="settings-error" class="interface-error" role="alert" hidden></p><span id="settings-note">配置在保存并应用后生效</span></div>
+        <wa-button id="stop-output" variant="danger" appearance="outlined" disabled>关闭当前输出</wa-button>
+        <wa-button id="discard-settings" appearance="outlined">放弃修改</wa-button>
+        <wa-button id="save-settings" variant="brand">保存并应用</wa-button>
+      </footer>
+    </div>
+  </body>
+</html>

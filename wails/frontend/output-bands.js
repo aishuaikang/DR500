@@ -4,9 +4,15 @@ export const SPECIAL_SOURCES = [6, 5];
 export const hasEditableOffset = (mode) => mode === 50;
 export const sourceName = (source) => `Signal${String(source).padStart(2, "0")}`;
 
+export function specialBandDisplayHighMHz({ source, highMHz }) {
+  return source === 6 && highMHz % 1000 === 999 ? highMHz + 1 : highMHz;
+}
+
 export function createBands(state) {
   const centers = [500, 1500, 3000, 4500, 7000];
-  const special = state.special.bands.map((band, index) => ({ ...band, defaultMHz: centers[index] }));
+  const special = state.special.bands.map((band, index) => ({
+    ...band, displayHighMHz: specialBandDisplayHighMHz(band), defaultMHz: centers[index],
+  }));
   const noise = state.legacy.map(({ address, lowMHz, highMHz, startMHz, stopMHz }) => ({
     source: address, lowMHz, highMHz, startMHz, stopMHz,
   }));
@@ -14,7 +20,7 @@ export function createBands(state) {
 }
 
 export function specialBandHint(band, mode) {
-  const hint = "仅可单选　·　单位 MHz";
+  const hint = "仅可单选　·　单位 MHz" + (band?.source === 6 ? "　·　上限归下一频段" : "");
   const preset = mode === COMB_MODE ? band?.combPreset : band;
   if (!preset?.startupAttenuationDB) return hint;
   const note = preset.powerNoteW ? `　·　功率备注 ${preset.powerNoteW} W` : "";

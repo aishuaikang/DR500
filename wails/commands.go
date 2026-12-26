@@ -235,15 +235,10 @@ func (c *Controller) LegacyStatusQuery(address int) error {
 	if _, ok := protocol.LegacyBands[address]; !ok {
 		return c.reportError(errors.New("普通信号地址必须是1～4"))
 	}
-	if err := c.sendCommand(address, 0x13, nil, fmt.Sprintf("查询Signal%02d状态", address)); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	c.pendingSpecialStatuses = append(c.pendingSpecialStatuses, pendingPAQuery{
-		source: address, pa: address, deadline: time.Now().Add(replyTimeout),
+	return c.sendPAStatusQueryLocked(powerQueryRequest{
+		source: address, pa: address, description: fmt.Sprintf("查询Signal%02d状态", address),
+		deduplicate: true,
 	})
-	c.mu.Unlock()
-	return nil
 }
 
 func (c *Controller) BatchLegacyFrequency(entries []LegacyFrequencyInput) error {
@@ -319,7 +314,7 @@ func (c *Controller) PreviewSpecial(request SpecialRequest) SpecialPreview {
 	} else {
 		pa, band, _ := protocol.Signal6RouteForFrequency(frequencies[0])
 		preset := band.StartupForMode(request.Mode)
-		route = fmt.Sprintf("功放%d（%d～%d MHz），启动前自动设置衰减为 %d dB", pa, band.LowMHz, band.HighMHz, preset.StartupAttenuationDB)
+		route = fmt.Sprintf("功放%d（%d～%d MHz），启动前自动设置衰减为 %d dB", pa, band.LowMHz, band.DisplayHighMHz(), preset.StartupAttenuationDB)
 		if preset.PowerNoteW > 0 {
 			route += fmt.Sprintf("，功率备注 %d W", preset.PowerNoteW)
 		}
@@ -452,14 +447,11 @@ func (c *Controller) querySpecialPAStatusLocked(source int, automatic bool) erro
 	if automatic {
 		description = fmt.Sprintf("Signal%02d 启动成功后自动查询功放状态", source)
 	}
-	if err := c.sendCommand(source, 0x13, nil, description); err != nil {
-		return err
-	}
 	prefix := "查询"
 	if automatic {
 		prefix = "自动查询"
 	}
-	c.mu.Lock()
+	c.mu.RLock()
 	pa := 0
 	if source == 5 {
 		pa = 4
@@ -469,15 +461,11 @@ func (c *Controller) querySpecialPAStatusLocked(source int, automatic bool) erro
 			pa = output.PowerAmplifier
 		}
 	}
-	c.pendingSpecialStatuses = append(c.pendingSpecialStatuses, pendingPAQuery{
-		source: source, pa: pa, deadline: time.Now().Add(replyTimeout),
+	c.mu.RUnlock()
+	return c.sendPAStatusQueryLocked(powerQueryRequest{
+		source: source, pa: pa, description: description,
+		specialStatus: fmt.Sprintf("功放状态：%sSignal%02d映射功放，等待应答…", prefix, source),
 	})
-	c.state.Special.PAStatus = fmt.Sprintf("功放状态：%sSignal%02d映射功放，等待应答…", prefix, source)
-	c.state.Special.PATone = "warning"
-	snapshot := c.changedLocked()
-	c.mu.Unlock()
-	c.publish(snapshot)
-	return nil
 }
 
 func (c *Controller) StopSpecial(source int) error {

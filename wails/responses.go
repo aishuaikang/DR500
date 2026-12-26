@@ -165,11 +165,12 @@ func (c *Controller) applyResponseLocked(frame protocol.Frame) int {
 		if frame.Ack == 0 && len(params) == 0 {
 			return c.ignoredReplyLocked()
 		}
-		source := c.takePendingPAQueryLocked(address)
-		if source == 0 {
+		query, matched := c.takePendingPAQueryLocked(address)
+		if !matched {
 			return c.ignoredReplyLocked()
 		}
 		card := &c.state.Legacy[address-1]
+		source := query.source
 		status, err := protocol.ParsePAStatusPayload(params)
 		if frame.Ack != 0 || err != nil {
 			message := "状态查询失败：" + frame.AckDescription()
@@ -177,6 +178,7 @@ func (c *Controller) applyResponseLocked(frame protocol.Frame) int {
 				message = "状态应答格式错误：" + err.Error()
 			}
 			card.Status, card.Tone = message, "error"
+			c.failPowerQueryLocked(query, message)
 			if source >= 5 {
 				c.state.Special.PAStatus, c.state.Special.PATone = "功放"+message, "error"
 			}
@@ -184,6 +186,7 @@ func (c *Controller) applyResponseLocked(frame protocol.Frame) int {
 			c.state.LastResponse = message
 			return 0
 		}
+		c.acceptPowerStatusLocked(address, status)
 		detail := formatPAStatus(status)
 		card.Status, card.Tone = "功放状态："+detail, "success"
 		if status.FaultFlags != 0 {
@@ -197,13 +200,15 @@ func (c *Controller) applyResponseLocked(frame protocol.Frame) int {
 		if frame.Ack == 0 && len(params) == 0 {
 			return c.ignoredReplyLocked()
 		}
-		if c.takePendingPAQueryLocked(address) == 0 {
+		query, matched := c.takePendingPAQueryLocked(address)
+		if !matched {
 			return c.ignoredReplyLocked()
 		}
 		text := frame.AckDescription()
 		if frame.Ack == 0 {
 			text = "设备返回的功放地址异常"
 		}
+		c.failPowerQueryLocked(query, powerQueryFailure(address, text))
 		c.state.Special.PAStatus = fmt.Sprintf("Signal%02d功放状态查询失败：%s", address, text)
 		c.state.Special.PATone = "error"
 		c.state.LastResponse, c.state.LastResponseTone = c.state.Special.PAStatus, "error"
@@ -412,6 +417,15 @@ func formatPAStatus(status protocol.PowerAmplifierStatus) string {
 	if status.OutputEnabled {
 		output = "开启"
 	}
-	return fmt.Sprintf("输出=%s · 故障=%s · 温度=%d°C · 电压=%dmV · 电流=%dmA · 功率=%.1fdBm",
-		output, status.FaultText(), status.TemperatureC, status.VoltageMV, status.CurrentMA, status.PowerDBM)
+	electricalPowerW := float64(status.VoltageMV) * float64(status.CurrentMA) / 1_000_000
+	return fmt.Sprintf(
+		"输出=%s · 故障=%s · 温度=%d°C · 电压=%dmV · 电流=%dmA · 电功率=%.3fW · 射频功率=%.1fdBm",
+		output,
+		status.FaultText(),
+		status.TemperatureC,
+		status.VoltageMV,
+		status.CurrentMA,
+		electricalPowerW,
+		status.PowerDBM,
+	)
 }

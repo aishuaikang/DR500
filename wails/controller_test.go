@@ -486,10 +486,10 @@ func TestNoiseFMMultiSelectionTracksChannels(t *testing.T) {
 	waitForState(t, controller, func(state Snapshot) bool { return state.Connection.Phase == "connected" })
 
 	entries := []LegacyFrequencyInput{{Address: 1, StartMHz: 750, StopMHz: 800}, {Address: 4, StartMHz: 7000, StopMHz: 7201}}
-	if err := controller.LegacyFrequency(1, 750, 799); err == nil || !strings.Contains(err.Error(), "带宽至少 50 MHz") {
-		t.Fatalf("单路不足 50 MHz 时应拒绝设置: %v", err)
+	if err := controller.LegacyFrequency(1, 750, 769); err == nil || !strings.Contains(err.Error(), "带宽至少 20 MHz") {
+		t.Fatalf("单路不足 20 MHz 时应拒绝设置: %v", err)
 	}
-	for _, stop := range []int{7049, 8001} {
+	for _, stop := range []int{7019, 8001} {
 		if err := controller.BatchLegacyFrequency([]LegacyFrequencyInput{entries[0], {Address: 4, StartMHz: 7000, StopMHz: stop}}); err == nil || !strings.Contains(err.Error(), "Signal04") {
 			t.Fatalf("多路中 Signal04 频段 7000～%d MHz 无效时应拒绝整批: %v", stop, err)
 		}

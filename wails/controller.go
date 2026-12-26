@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	defaultHost   = "192.168.100.109"
-	defaultPort   = 8082
-	maxLogEntries = 2000
-	replyTimeout  = 8 * time.Second
+	defaultHost              = "192.168.100.109"
+	defaultPort              = 8082
+	defaultNoiseBandwidthMHz = 50
+	maxLogEntries            = 2000
+	replyTimeout             = 8 * time.Second
 )
 
 type ConnectionState struct {
@@ -100,22 +101,24 @@ type LogEntry struct {
 }
 
 type Snapshot struct {
-	Revision          uint64          `json:"revision"`
-	OutputLocked      bool            `json:"outputLocked"`
-	Connection        ConnectionState `json:"connection"`
-	Legacy            []LegacyState   `json:"legacy"`
-	Narrow            []NarrowState   `json:"narrow"`
-	Special           SpecialState    `json:"special"`
-	RecentStops       []string        `json:"recentStops"`
-	Heartbeat         HeartbeatState  `json:"heartbeat"`
-	LastResponse      string          `json:"lastResponse"`
-	LastResponseTone  string          `json:"lastResponseTone"`
-	LogRevision       uint64          `json:"logRevision"`
-	HideHeartbeatLogs bool            `json:"hideHeartbeatLogs"`
-	ShowLogFrames     bool            `json:"showLogFrames"`
-	LogLevels         []string        `json:"logLevels"`
-	Logs              []LogEntry      `json:"logs"`
-	StatusMessage     string          `json:"statusMessage"`
+	Revision          uint64                `json:"revision"`
+	OutputLocked      bool                  `json:"outputLocked"`
+	Connection        ConnectionState       `json:"connection"`
+	Legacy            []LegacyState         `json:"legacy"`
+	Narrow            []NarrowState         `json:"narrow"`
+	PowerAmplifiers   []PowerAmplifierState `json:"powerAmplifiers"`
+	SignalPowers      []SignalPowerState    `json:"signalPowers"`
+	Special           SpecialState          `json:"special"`
+	RecentStops       []string              `json:"recentStops"`
+	Heartbeat         HeartbeatState        `json:"heartbeat"`
+	LastResponse      string                `json:"lastResponse"`
+	LastResponseTone  string                `json:"lastResponseTone"`
+	LogRevision       uint64                `json:"logRevision"`
+	HideHeartbeatLogs bool                  `json:"hideHeartbeatLogs"`
+	ShowLogFrames     bool                  `json:"showLogFrames"`
+	LogLevels         []string              `json:"logLevels"`
+	Logs              []LogEntry            `json:"logs"`
+	StatusMessage     string                `json:"statusMessage"`
 }
 
 type connectionSession struct {
@@ -167,6 +170,7 @@ type pendingFrequency struct {
 }
 
 type pendingPAQuery struct {
+	id       uint64
 	source   int
 	pa       int
 	deadline time.Time
@@ -196,6 +200,8 @@ type Controller struct {
 	specialProblems        map[int]specialProblem
 	outputTimers           map[int]*time.Timer
 	pendingSpecialStatuses []pendingPAQuery
+	nextPAQueryID          uint64
+	lastConfirmedSignal6PA int
 	emitState              func(Snapshot)
 	savePath               func() (string, error)
 }
@@ -210,6 +216,7 @@ func NewController() *Controller {
 		StatusMessage:     "就绪",
 		Legacy:            make([]LegacyState, len(defaultStartsMHz)),
 		Narrow:            []NarrowState{{Address: 1, Status: "关闭/未知", Tone: "neutral"}, {Address: 2, Status: "关闭/未知", Tone: "neutral"}},
+		PowerAmplifiers:   initialPowerAmplifiers(),
 		Logs:              []LogEntry{},
 		HideHeartbeatLogs: true,
 		ShowLogFrames:     true,
@@ -220,7 +227,7 @@ func NewController() *Controller {
 		band := protocol.LegacyBands[address]
 		state.Legacy[index] = LegacyState{
 			Address: address, LowMHz: band.LowMHz, HighMHz: band.HighMHz, Band: band.Label,
-			StartMHz: startMHz, StopMHz: startMHz + protocol.MinNoiseBandwidthMHz, Status: "待机", Tone: "neutral",
+			StartMHz: startMHz, StopMHz: startMHz + defaultNoiseBandwidthMHz, Status: "待机", Tone: "neutral",
 		}
 	}
 	return &Controller{
@@ -249,6 +256,8 @@ func (c *Controller) snapshotLocked() Snapshot {
 	snapshot.OutputLocked = c.hasOutputLocked()
 	snapshot.Legacy = slices.Clone(c.state.Legacy)
 	snapshot.Narrow = slices.Clone(c.state.Narrow)
+	snapshot.PowerAmplifiers = clonePowerAmplifiers(c.state.PowerAmplifiers)
+	snapshot.SignalPowers = c.signalPowersLocked()
 	for i, channel := range snapshot.Narrow {
 		opening, pending := c.lastNarrowCommand[channel.Address]
 		snapshot.Narrow[i].Closing = pending && (!opening || c.narrowStopRequested)
@@ -433,6 +442,9 @@ func activeSpecialNames(outputs []SpecialOutputState) string {
 }
 
 func (c *Controller) addActiveOutputLocked(source, pa, durationSeconds int) {
+	if source == 6 && isWidebandPowerAddress(pa) {
+		c.lastConfirmedSignal6PA = pa
+	}
 	for index, output := range c.state.Special.ActiveOutputs {
 		if output.Source == source {
 			c.state.Special.ActiveOutputs[index].PowerAmplifier = pa
@@ -466,20 +478,32 @@ func (c *Controller) removeActiveOutputLocked(source int) {
 	}
 }
 
-func (c *Controller) takePendingPAQueryLocked(address int) int {
+func (c *Controller) takePendingPAQueryLocked(address int) (pendingPAQuery, bool) {
 	for i, query := range c.pendingSpecialStatuses {
 		if (address <= 4 && query.pa == address) || (address > 4 && query.source == address) {
 			c.pendingSpecialStatuses = slices.Delete(c.pendingSpecialStatuses, i, i+1)
-			return query.source
+			return query, true
 		}
 	}
-	return 0
+	return pendingPAQuery{}, false
 }
 
 func (c *Controller) removePendingSpecialStatusLocked(source int) {
+	retiredPAs := []int{}
 	c.pendingSpecialStatuses = slices.DeleteFunc(c.pendingSpecialStatuses, func(query pendingPAQuery) bool {
-		return query.source == source
+		if query.source != source {
+			return false
+		}
+		retiredPAs = append(retiredPAs, query.pa)
+		return true
 	})
+	for _, address := range retiredPAs {
+		state := c.widebandPowerStateLocked(address)
+		if state == nil || c.hasPendingPowerQueryLocked(address) {
+			continue
+		}
+		state.QueryState, state.QueryError = PowerQueryStale, "输出已切换，等待功放状态重新读回"
+	}
 }
 func (c *Controller) takeSpecialStartLocked(source, mode int) pendingSpecialStart {
 	for index, pending := range c.pendingSpecialStarts {

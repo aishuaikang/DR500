@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN" class="wa-theme-default wa-palette-default wa-light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>DR500 运维台</title>
+    <link rel="stylesheet" href="/vendor/webawesome/styles/themes/default.css" />
+    <link rel="stylesheet" href="./shared.css" />
+    <link rel="stylesheet" href="./interfaces.css" />
+    <link rel="stylesheet" href="./power-amplifiers.css" />
+    <script type="module" src="/vendor/webawesome/webawesome.loader.js"></script>
+    <script type="module" src="/vendor/webawesome/translations/zh-cn.js"></script>
+    <script type="module" src="./maintenance.js"></script>
+  </head>
+  <body>
+    <div class="interface-shell">
+      <header class="app-header interface-header">
+        <div class="brand"><img class="app-mark" src="./assets/dr500.svg" alt="" /><strong>DR500</strong></div>
+        <h1>运维台</h1>
+        <span class="interface-header-id" id="service-id">接口服务</span>
+        <wa-button id="open-operation" size="s" appearance="plain">操作台</wa-button>
+        <wa-button id="open-settings" size="s" appearance="plain">接口设置</wa-button>
+        <div class="window-controls" role="group" aria-label="窗口控制">
+          <wa-button id="window-minimize" class="window-control" appearance="plain" aria-label="最小化窗口"><wa-icon src="./assets/icons/minus.svg"></wa-icon></wa-button>
+          <wa-button id="window-maximize" class="window-control" appearance="plain" aria-label="最大化或还原窗口"><wa-icon src="./assets/icons/square.svg"></wa-icon></wa-button>
+          <wa-button id="window-close" class="window-control" appearance="plain" aria-label="关闭运维窗口"><wa-icon src="./assets/icons/x.svg"></wa-icon></wa-button>
+        </div>
+      </header>
+      <main class="maintenance-main">
+        <section class="status-cards" aria-label="服务和设备状态">
+          <article class="status-card"><div class="card-heading"><h2>下位设备</h2><span id="device-phase" class="service-badge">未知</span></div><strong id="device-address">—</strong><p id="device-heartbeat">等待设备反馈</p><small id="device-feedback">最近反馈：未提供</small></article>
+          <article class="status-card"><div class="card-heading"><h2>TCP 接口</h2><span id="tcp-phase" class="service-badge">未启用</span></div><strong id="tcp-address">—</strong><p id="tcp-message">等待配置</p><small id="tcp-clients">0 个连接</small></article>
+          <article class="status-card"><div class="card-heading"><h2>MQTT 接口</h2><span id="mqtt-phase" class="service-badge">未启用</span></div><strong id="mqtt-address">—</strong><p id="mqtt-message">等待配置</p><small id="mqtt-activity">最近收发：未提供</small></article>
+          <article class="status-card"><div class="card-heading"><h2>控制任务</h2><span id="run-phase" class="service-badge">待机</span></div><strong id="run-label">未启动</strong><p id="run-source">本地操作</p><small id="owner-heartbeat">无远程控制会话</small></article>
+        </section>
+        <section class="power-amplifier-panel" aria-labelledby="power-title" title="六个信号源按路由显示四个物理功放的电功率（电压 × 电流，非射频功率）；Signal04 与 Signal05 共用 PA4。悬停查看路由与完整采样信息。">
+          <div class="power-panel-heading"><h2 id="power-title">功放电功率</h2><span>电压 × 电流 · 非射频功率</span></div>
+          <div id="power-amplifiers" class="power-amplifier-grid"></div>
+        </section>
+        <section class="session-panel" aria-labelledby="sessions-title">
+          <div class="panel-heading"><h2 id="sessions-title">控制会话</h2><span id="session-count">0 个认证会话</span></div>
+          <div id="client-sessions" class="client-sessions"><p class="empty-state">暂无上级客户端连接</p></div>
+        </section>
+        <div class="maintenance-columns">
+          <section class="monitor-panel commands-panel" aria-labelledby="commands-title">
+            <div class="panel-heading"><h2 id="commands-title">收发命令</h2><span id="log-count">0 条记录</span></div>
+            <div class="command-filters">
+              <label><span class="sr-only">按来源筛选</span><select id="log-source"><option value="">全部来源</option><option value="tcp">TCP</option><option value="mqtt">MQTT</option><option value="local">本地</option><option value="device">设备</option><option value="system">系统</option></select></label>
+              <label class="log-search"><span class="sr-only">搜索命令</span><input id="log-search" type="search" placeholder="搜索含义、请求编号或报文" /></label>
+              <label class="inline-check"><input id="errors-only" type="checkbox" />仅异常</label>
+            </div>
+            <div id="command-list" class="command-list" aria-live="polite"><p class="empty-state">暂未收到命令。启用接口后可查看请求、设备报文及执行结果。</p></div>
+          </section>
+          <section class="monitor-panel device-panel" aria-labelledby="actual-state-title">
+            <div class="panel-heading"><h2 id="actual-state-title">设备实际状态</h2><span>依据设备反馈</span></div>
+            <div class="device-state-scroll">
+              <table class="device-state-table"><thead><tr><th>通道</th><th>状态</th><th>记录与依据</th></tr></thead><tbody id="device-rows"></tbody></table>
+              <div class="evidence-note">未确认和未知状态会保留，不把发送成功当作设备已经执行。逐通道反馈时间未提供。</div>
+              <div class="feedback-block"><h3>最近设备应答</h3><p id="last-response">暂无应答</p></div>
+              <div class="feedback-block"><h3>最近功放状态应答</h3><p id="pa-status">未查询</p></div>
+              <details class="run-details"><summary>当前任务配置</summary><pre id="run-config">尚无任务</pre></details>
+              <details class="device-wire-details"><summary>设备通信记录</summary><div id="device-wire-list" class="device-wire-list"></div></details>
+            </div>
+          </section>
+        </div>
+      </main>
+      <footer class="interface-footer">
+        <div class="footer-message"><p id="interface-error" class="interface-error" role="alert" hidden></p><span id="monitor-summary">关闭此窗口后，接口服务继续运行</span></div>
+        <wa-button id="refresh-state" appearance="outlined">刷新状态</wa-button>
+        <wa-button id="stop-output" variant="danger" disabled><wa-icon slot="start" src="./assets/icons/square.svg"></wa-icon>关闭当前输出</wa-button>
+      </footer>
+    </div>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-export const MIN_NOISE_BANDWIDTH_MHZ = 50;
+export const MIN_NOISE_BANDWIDTH_MHZ = 20;
 export const NOISE_BANDWIDTH_HINT = `带宽至少 ${MIN_NOISE_BANDWIDTH_MHZ} MHz`;
 
 export function integerError({ value, min, max }) {
@@ -19,6 +19,8 @@ export function noiseBandwidthError(start, stop) {
 export function frequencyError(input) {
   const error = integerError(input);
   if (error && input.matches(".point-frequency, .noise-start, .noise-stop, [id^=center-frequency-]")) {
+    const displayHighMHz = Number(input.dataset?.displayHighMHz);
+    if (displayHighMHz > Number(input.max)) return `请填 ${input.min} ≤ 频点 < ${displayHighMHz} MHz 的整数`;
     return `请填 ${input.min}–${input.max} MHz 的整数`;
   }
   if (error || !input.matches(".noise-stop")) return error;

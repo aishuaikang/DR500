@@ -17,7 +17,7 @@ const (
 	FrameFixed                   = 0x15
 	FrameEnd                     = 0x7F
 	MaxParamLen                  = 248
-	MinNoiseBandwidthMHz         = 50
+	MinNoiseBandwidthMHz         = 20
 	MaxCombPoints                = 5
 	MaxCombSpanMHz               = 40
 	combSpanStepMHz              = 5 // Each step adds 2.5 MHz on each side of the center.
@@ -56,9 +56,9 @@ type Band struct {
 }
 
 var LegacyBands = map[int]Band{
-	1: {300, 999, "300–999 MHz"},
-	2: {1000, 1999, "1–2 GHz"},
-	3: {2000, 3999, "2–4 GHz"},
+	1: {300, 1000, "300–1000 MHz"},
+	2: {1000, 2000, "1–2 GHz"},
+	3: {2000, 4000, "2–4 GHz"},
 	4: {4000, 8000, "4–8 GHz"},
 }
 
@@ -73,6 +73,15 @@ type SourceBand struct {
 	HighMHz       int           `json:"highMHz"`
 	StartupPreset               // 单音、双音和 GFSK 共用原来的启动衰减。
 	CombPreset    StartupPreset `json:"combPreset,omitzero"`
+}
+
+// DisplayHighMHz rounds a Signal06 display edge to the next band boundary.
+// HighMHz remains the last accepted integer frequency used by routing.
+func (band SourceBand) DisplayHighMHz() int {
+	if band.Source == 6 && band.HighMHz%1000 == 999 {
+		return band.HighMHz + 1
+	}
+	return band.HighMHz
 }
 
 // SpecialBands is ordered by the four Signal06 routes, then Signal05.

@@ -89,6 +89,7 @@ func (c *Controller) checkReplyTimeouts(session *connectionSession, now time.Tim
 			return false
 		}
 		message := fmt.Sprintf("Signal%02d 功放状态查询超时", p.source)
+		c.failPowerQueryLocked(p, message)
 		if p.source >= 5 {
 			c.state.Special.PAStatus, c.state.Special.PATone = message, "error"
 		} else {

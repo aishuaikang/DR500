@@ -3,23 +3,23 @@ import test from "node:test";
 import { integerError, noiseBandwidthError, frequencyError } from "../frontend/frequency-fields.js";
 import { BANDWIDTH_OPTIONS, DEFAULT_BANDWIDTH, pastePoints, POINT_LIMIT } from "../frontend/point-editor.js";
 
-test("噪声调频带宽至少 50 MHz，可覆盖整个通道", () => {
-  const field = (value) => ({ value: String(value), min: 300, max: 999 });
+test("噪声调频带宽至少 20 MHz，可覆盖整个通道", () => {
+  const field = (value) => ({ value: String(value), min: 300, max: 1000 });
   const error = (start, stop) => noiseBandwidthError(field(start), field(stop));
   assert.match(error(750, 749), /不能小于/);
-  for (const width of [0, 49]) {
-    assert.equal(error(300, 300 + width), `当前 ${width} MHz，带宽至少 50 MHz`);
+  for (const width of [0, 19]) {
+    assert.equal(error(300, 300 + width), `当前 ${width} MHz，带宽至少 20 MHz`);
   }
-  for (const width of [50, 51, 100, 199, 200, 201, 400, 699]) {
+  for (const width of [20, 21, 49, 50, 51, 100, 199, 200, 201, 400, 700]) {
     assert.equal(error(300, 300 + width), "");
   }
-  assert.equal(error(799, 999), "");
+  assert.equal(error(980, 1000), "");
   assert.equal(error("", 950), "");
   assert.equal(error(750, 1000), "");
 });
 
 test("选中频段包括两端，同源的其他频段也不能越界", () => {
-  for (const [min, max] of [[300,999], [1000,1999], [2000,3999], [4000,5999], [6000,8000], [4000,8000]]) {
+  for (const [min, max] of [[300,1000], [1000,2000], [2000,4000], [4000,8000], [300,999], [1000,1999], [2000,3999], [4000,5999], [6000,8000]]) {
     const check = (value) => integerError({ min, max, value });
     assert.equal(check(String(min)), "");
     assert.equal(check(String(max)), "");
@@ -27,15 +27,31 @@ test("选中频段包括两端，同源的其他频段也不能越界", () => {
   }
 });
 
-test("取消带宽上限后，噪声调频截止频率仍不能越过通道边界", () => {
-  for (const [min, max] of [[300, 999], [1000, 1999], [2000, 3999], [4000, 8000]]) {
-    const check = (value) => frequencyError({
+test("整千频段上界可作为截止频率，19 MHz或超出上界仍被拒绝", () => {
+  for (const [min, max] of [[300, 1000], [1000, 2000], [2000, 4000], [4000, 8000]]) {
+    const check = (start, value) => frequencyError({
       value, min, max, matches: (selector) => selector.includes(".noise-stop"),
-      parentElement: { querySelector: () => ({ value: min, min, max }) },
+      parentElement: { querySelector: () => ({ value: start, min, max }) },
     });
-    assert.equal(check(max), "");
-    assert.match(check(max + 1), /请填/);
+    assert.equal(check(min, max), "");
+    assert.equal(check(max - 20, max), "");
+    assert.match(check(max - 19, max), /带宽至少 20 MHz/);
+    assert.match(check(max - 20, max + 1), /请填/);
   }
+});
+
+test("特殊波形按整千分界提示，边界频点需选择下一段，8000 MHz可用", () => {
+  for (const [min, max, displayHighMHz] of [[300,999,1000],[1000,1999,2000],[2000,3999,4000],[4000,5999,6000]]) {
+    const check = value => frequencyError({
+      value,min,max,dataset:{displayHighMHz:String(displayHighMHz)},matches:selector=>selector.includes(".point-frequency"),
+    });
+    assert.equal(check(min), "");
+    assert.equal(check(max), "");
+    assert.equal(check(displayHighMHz), `请填 ${min} ≤ 频点 < ${displayHighMHz} MHz 的整数`);
+  }
+  const finalBand = {min:6000,max:8000,dataset:{displayHighMHz:"8000"},matches:selector=>selector.includes(".point-frequency")};
+  assert.equal(frequencyError({...finalBand,value:8000}), "");
+  assert.equal(frequencyError({...finalBand,value:8001}), "请填 6000–8000 MHz 的整数");
 });
 
 test("梳状谱只提供四档单侧带宽，默认 5 MHz，协议值不重排", () => {

@@ -263,6 +263,7 @@ func (c *Controller) resetDisconnectedStateLocked() {
 	c.state.Special.Tone = "neutral"
 	c.pendingSpecialStarts = nil
 	c.pendingSpecialStatuses = nil
+	c.stalePowerAmplifiersLocked("设备连接已断开，测量值尚未刷新")
 	c.state.Special.PAStatus = "功放状态：连接已断开，当前链路未知"
 	c.state.Special.PATone = "neutral"
 }

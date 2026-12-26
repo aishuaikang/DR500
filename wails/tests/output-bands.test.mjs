@@ -2,15 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBands, selectedBands, specialBandHint, specialRequest, toggleBand } from "../frontend/output-bands.js";
 
-const legacy = [[300,999],[1000,1999],[2000,3999],[4000,8000]]
+const legacy = [[300,1000],[1000,2000],[2000,4000],[4000,8000]]
   .map(([lowMHz, highMHz], i) => ({ address: i + 1, lowMHz, highMHz, startMHz: lowMHz, stopMHz: highMHz }));
 const bands = createBands({ legacy, special: { bands: [
-  ...legacy.map(({lowMHz, highMHz}, index) => ({
-    source: 6, lowMHz, highMHz: Math.min(highMHz, 5999), startupAttenuationDB: [20, 20, 20, 5][index],
+  ...[[300,999],[1000,1999],[2000,3999],[4000,5999]].map(([lowMHz, highMHz], index) => ({
+    source: 6, lowMHz, highMHz, startupAttenuationDB: [20, 20, 20, 5][index],
     combPreset: { startupAttenuationDB: [5, 10, 10, 1][index], powerNoteW: index === 0 ? 110 : undefined },
   })),
   {source: 5, lowMHz: 6000, highMHz: 8000},
 ] } });
+
+test("波形与梳状防御显示整千频段，保留分界点归下一功放的实际范围", () => {
+  assert.deepEqual(bands.noise.map(({lowMHz, highMHz}) => [lowMHz, highMHz]), [
+    [300,1000],[1000,2000],[2000,4000],[4000,8000],
+  ]);
+  assert.deepEqual(bands.special.map(({lowMHz, highMHz}) => [lowMHz, highMHz]), [
+    [300,999],[1000,1999],[2000,3999],[4000,5999],[6000,8000],
+  ]);
+  assert.deepEqual(bands.special.map(({lowMHz, displayHighMHz}) => [lowMHz, displayHighMHz]), [
+    [300,1000],[1000,2000],[2000,4000],[4000,6000],[6000,8000],
+  ]);
+});
 
 test("频段提示使用控制端的启动衰减值，切换到 Signal05 或取消选择时清除", () => {
   const selected = new Map();

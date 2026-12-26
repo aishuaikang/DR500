@@ -1,5 +1,6 @@
 import { focusField, frequencyError, integerError, setFieldError } from "./frequency-fields.js";
 import { MAX_COMB_SPAN_MHZ, combSpan, planCombCleanup } from "./comb-ranges.js";
+import { specialBandDisplayHighMHz } from "./output-bands.js";
 
 export const POINT_LIMIT = 5;
 
@@ -137,17 +138,20 @@ export function createPointEditor(container, id) {
     return { points };
   }
 
-  function configure({ lowMHz, highMHz, name }) {
+  function configure(band) {
+    const { lowMHz, highMHz, name } = band;
+    const displayHighMHz = band.displayHighMHz ?? specialBandDisplayHighMHz(band);
     title.textContent = name;
-    range.textContent = `${lowMHz}–${highMHz} MHz`;
+    range.textContent = `${lowMHz}–${displayHighMHz} MHz${displayHighMHz > highMHz ? "（不含上限）" : ""}`;
     add.title = `${name} · 添加频点`;
     add.setAttribute("aria-label", `${name} 添加频点`);
-    if (limits?.lowMHz === lowMHz && limits.highMHz === highMHz) return;
-    limits = { lowMHz, highMHz };
+    if (limits?.lowMHz === lowMHz && limits.highMHz === highMHz && limits.displayHighMHz === displayHighMHz) return;
+    limits = { lowMHz, highMHz, displayHighMHz };
     error.hidden = true;
     for (const field of list.querySelectorAll(".point-frequency")) {
       field.min = lowMHz;
       field.max = highMHz;
+      field.dataset.displayHighMHz = String(displayHighMHz);
       if (field.hasAttribute("aria-invalid")) setFieldError(field, frequencyError(field));
     }
   }
@@ -166,6 +170,7 @@ export function createPointEditor(container, id) {
     const frequency = row.querySelector(".point-frequency");
     frequency.min = limits.lowMHz;
     frequency.max = limits.highMHz;
+    frequency.dataset.displayHighMHz = String(limits.displayHighMHz);
     frequency.value = point.frequencyMHz;
     if (point.frequencyMHz) setFieldError(frequency, frequencyError(frequency));
     const bandwidth = row.querySelector(".point-bandwidth");
@@ -262,8 +267,7 @@ export function createPointEditor(container, id) {
         message: `第 ${index + 1} 行${error || "带宽不可用，请重新选择带宽"}`,
       };
     }
-    const { lowMHz, highMHz } = limits;
-    return { source, lowMHz, highMHz, ranges, total: list.children.length, incomplete };
+    return { source, ...limits, ranges, total: list.children.length, incomplete };
   }
   return { configure, read, render, spectrum };
 }

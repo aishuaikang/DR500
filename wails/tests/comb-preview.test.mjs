@@ -37,11 +37,27 @@ test("小图和放大图的横轴固定为所选频段，增删频点和修改�
     const ranges = combRanges(draft(rows), band);
     for (const large of [false, true]) {
       const html = combPlot({ source, ...band, ranges, overlaps: [] }, large);
-      assert.ok(html.includes(`<span>${band.lowMHz}</span>MHz<span>${band.highMHz}</span>`));
+      const displayHighMHz = source === 6 ? 6000 : 8000;
+      assert.ok(html.includes(`<span>${band.lowMHz}</span>MHz<span>${displayHighMHz}</span>`));
       if (source === 5 && ranges.length) assert.match(html, /left:50%">7000/);
     }
   }
   assert.doesNotMatch(combPlot({ ranges: [], overlaps: [] }, false), /comb-scale/);
+});
+
+test("梳状谱和梳状防御的整千横轴不会放行下一功放的中心频点", () => {
+  for (const [lowMHz, highMHz, displayHighMHz] of [
+    [300,999,1000],[1000,1999,2000],[2000,3999,4000],[4000,5999,6000],
+  ]) {
+    const band = {lowMHz,highMHz};
+    const ranges = combRanges(draft([[highMHz], [displayHighMHz]]), band);
+    assert.deepEqual(ranges.map(({center}) => center), [highMHz]);
+    const html = combPlot({source:6,...band,ranges,overlaps:[]}, false);
+    assert.match(html, new RegExp(`频段 ${lowMHz}–${displayHighMHz} MHz`));
+    assert.ok(html.includes(`<span>${displayHighMHz}</span>`));
+    const suggested = nextPoint(draft([[highMHz]]), band);
+    assert.ok(!suggested.frequencyMHz || Number(suggested.frequencyMHz) < displayHighMHz);
+  }
 });
 
 test("边界频点在横轴两端，超出频段的部分仅在图上裁切，保留原始占用范围", () => {

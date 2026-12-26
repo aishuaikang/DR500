@@ -1,5 +1,5 @@
 import { focusField } from "./frequency-fields.js";
-import { sourceName } from "./output-bands.js";
+import { sourceName, specialBandDisplayHighMHz } from "./output-bands.js";
 import { MAX_COMB_SPAN_MHZ, combOverlaps, combSpan, planCombCleanup } from "./comb-ranges.js";
 
 export { combOverlaps };
@@ -26,8 +26,9 @@ export function centerLabels(positions, separation) {
   return labels;
 }
 
-export function combPlot({ source, lowMHz: low, highMHz: high, ranges, overlaps }, large) {
+export function combPlot({ source, lowMHz: low, highMHz, displayHighMHz, ranges, overlaps }, large) {
   if (!source) return '<p class="comb-empty">填写有效的首行频点后显示频段</p>';
+  const high = displayHighMHz ?? specialBandDisplayHighMHz({ source, highMHz });
   // 横轴始终对应所选频段。保留完整区间的中点，只在图框内裁切超出部分。
   const x = (value) => 100 * (value - low) / (high - low);
   const position = (r) => `left:${x(r.low)}%;width:${x(r.high) - x(r.low)}%`;

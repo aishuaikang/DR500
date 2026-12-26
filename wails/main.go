@@ -23,29 +23,36 @@ func main() {
 		log.Fatal(err)
 	}
 	controller := NewController()
-	if dir, err := os.UserConfigDir(); err == nil {
-		controller.loadLogPreferences(filepath.Join(dir, "DR500", "log-filters.json"))
-	} else {
-		controller.logLocked("WARN", "无法定位用户配置目录，日志筛选仅本次生效")
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal("无法定位用户配置目录：", err)
 	}
+	configDir = filepath.Join(configDir, "DR500")
+	controller.loadLogPreferences(filepath.Join(configDir, "log-filters.json"))
+	interfaces := newInterfaceService(controller, configDir)
 	windows := &WindowService{controller: controller}
 	app := application.New(application.Options{
-		Name:       "DR500 功放与信号源控制上位机",
-		Icon:       appIcon,
-		Services:   []application.Service{application.NewService(controller), application.NewService(windows)},
+		Name: "DR500 功放与信号源控制上位机",
+		Icon: appIcon,
+		Services: []application.Service{
+			application.NewService(controller), application.NewService(windows), application.NewService(interfaces),
+		},
 		Assets:     application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
-		Mac:        application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Mac:        application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 		ShouldQuit: windows.shouldQuit,
 	})
 	windows.app = app
+	windows.installInterfaceTray(interfaces)
 	windows.notifyExitBlocked = func() {
 		app.Event.Emit("dr500:exit-blocked", exitBlockedMessage)
 	}
 	windows.setClipboardText = app.Clipboard.SetText
 	windows.openOperation()
-	controller.setEmitter(func(state Snapshot) {
-		app.Event.Emit("dr500:state", state)
-	})
+	interfaces.setEmitters(
+		func(state InterfaceState) { app.Event.Emit("dr500:interfaces", state) },
+		func(state Snapshot) { app.Event.Emit("dr500:state", state) },
+	)
+	interfaces.start()
 	controller.setSavePath(func() (string, error) {
 		dialog := app.Dialog.SaveFile().
 			SetMessage("保存通信日志").
@@ -60,7 +67,10 @@ func main() {
 		}
 		return dialog.PromptForSingleSelection()
 	})
-	app.OnShutdown(controller.Disconnect)
+	app.OnShutdown(func() {
+		interfaces.close()
+		controller.Disconnect()
+	})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
