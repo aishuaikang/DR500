@@ -126,6 +126,11 @@ func (s *InterfaceService) beginStart(input startRequest) APIMessage {
 	if busy || device.OutputLocked {
 		return apiReply(input.ID, method, "BUSY", "请先关闭当前输出并等待设备确认", nil)
 	}
+	for _, row := range device.Attenuation {
+		if row.Phase == "writing" {
+			return apiReply(input.ID, method, "BUSY", "请等待功放衰减值保存应答", nil)
+		}
+	}
 	if device.Connection.Phase != "connected" {
 		return apiReply(input.ID, method, "DEVICE_OFFLINE", "请先连接设备", nil)
 	}

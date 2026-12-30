@@ -294,7 +294,7 @@ func TestSignal06StartupAttenuationBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		lowMHz, highMHz, toneDB, combDB int
 	}{
-		{300, 999, 20, 5},
+		{70, 999, 20, 5},
 		{1000, 1999, 20, 10},
 		{2000, 3999, 20, 10},
 		{4000, 5999, 5, 1},
@@ -343,7 +343,7 @@ func TestSignal06StartupAttenuationBoundaries(t *testing.T) {
 func TestInvalidSignal06RequestDoesNotChangeAttenuation(t *testing.T) {
 	c, device := localController(t)
 	for _, req := range []SpecialRequest{
-		{Mode: 0x31, CenterMHz: 299},
+		{Mode: 0x31, CenterMHz: 69},
 		{Mode: 0x33, CenterMHz: 6000},
 		{Mode: 0x32, CenterMHz: 4000, OffsetKHz: 20001},
 		{Mode: 0x28, FrequenciesText: "3995,4005", BandwidthsText: "1,1"},

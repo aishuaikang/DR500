@@ -3,6 +3,12 @@ import { outputState } from "./output-state.js";
 const RUN_PHASES = new Set(["starting", "running", "stopping", "unconfirmed", "recovering", "partial"]);
 export const activeRun = (run) => !!run && RUN_PHASES.has(run.phase);
 
+// The generated protocol ID stays unchanged on the wire and in stored settings.
+export function deviceHeaderLabel(deviceId) {
+  const generated = /^dr500-([0-9a-f]{12})$/i.exec(deviceId);
+  return generated ? "设备 · " + generated[1] : deviceId || "接口服务";
+}
+
 export function interfaceOutputState(device, run, pending = {}) {
   const current = outputState(device, pending);
   if (!activeRun(run)) return current;

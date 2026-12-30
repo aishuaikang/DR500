@@ -31,6 +31,7 @@ export const rollbackStartupNarrowband = (deadline) => call("RollbackStartupNarr
 export const startSpecial = (request) => call("StartSpecial", request);
 export const stopSpecial = (source) => call("StopSpecial", source);
 export const queryDeviceVersion = () => interfaceCall("QueryDeviceVersion");
+export const configureAttenuation = (request) => interfaceCall("ConfigureAttenuation", request);
 export const getInterfaceState = () => interfaceCall("GetInterfaceState");
 export const onInterfaceState = (callback) => Events.On("dr500:interfaces", (event) => callback(event.data));
 export const onInterfaceError = (callback) => Events.On("dr500:interface-error", (event) => callback(event.data));

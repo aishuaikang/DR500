@@ -13,11 +13,13 @@ import { DEFENSE_MODES, DEFENSE_NOISE_PRESETS, aimedNoiseRange } from "./defense
 import { buildOutputRequest } from "./output-request.js";
 import { activeRun, controlSource, interfaceOutputState, plannedOutputNames } from "./interface-view.js";
 import { createPowerAmplifierDisplay } from "./power-amplifiers.js";
+import { createAttenuationPanel } from "./attenuation.js";
 
-import { COMB_MODE, NOISE_FM_MODE, SPECIAL_SOURCES, createBands, hasEditableOffset, selectedBands, sourceName, specialBandHint, toggleBand } from "./output-bands.js";
+import { COMB_MODE, NOISE_FM_MODE, SPECIAL_SOURCES, createBands, hasEditableOffset, plannedSignal06Preset, selectedBands, signal06Preset, sourceName, specialBandHint, toggleBand } from "./output-bands.js";
 
 const element = (id) => document.getElementById(id);
 const renderPowerAmplifiers = createPowerAmplifierDisplay(element("power-amplifiers"));
+const renderAttenuation = createAttenuationPanel(api.configureAttenuation);
 const combPreview = createCombPreview(element("comb-preview"));
 const editors = new Map(SPECIAL_SOURCES.map((source) => [
   source, createPointEditor(element(`signal0${source}-multi-fields`), source),
@@ -56,6 +58,9 @@ const updateCountdown = createCountdown((clocks) => {
 
 function initializeBands(state) {
   bands = createBands(state);
+  const center = element("center-frequency-defense");
+  center.min = Math.min(...bands.noise.map((band) => band.lowMHz));
+  center.max = Math.max(...bands.noise.map((band) => band.highMHz));
   for (const band of bands.special) {
     const centerMHz = String(band.defaultMHz);
     drafts.set(band, { centerMHz, points: [{ frequencyMHz: centerMHz, bandwidth: DEFAULT_BANDWIDTH }] });
@@ -144,7 +149,7 @@ function updateDefenseFrequencies() {
   const shifted = aimedRange && (aimedRange.startMHz !== Number(center.value) - 40);
   route.textContent = aimedRange
     ? `${sourceName(aimedRange.source)}：${aimedRange.startMHz}–${aimedRange.stopMHz} MHz${shifted ? "（已贴合频段边界）" : ""}，其他三路保持固定频段`
-    : "输入 300–8000 MHz 内的整数频点，靠近边界时自动平移频段";
+    : `输入 ${center.min}–${center.max} MHz 内的整数频点，靠近边界时自动平移频段`;
 }
 
 function selectDefenseMode(id) {
@@ -307,15 +312,21 @@ function renderNoiseRows() {
   }
 }
 
+function renderBandHint() {
+  const mode = waveform();
+  const row = currentState?.attenuation?.[5];
+  element("band-hint").textContent = isNoiseFM()
+    ? isFixedNoiseMode() ? "四路固定频段　·　不可手动修改" : `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
+    : mode ? specialBandHint(activeBands()[0], mode, row?.phase === "sent" ? row.value : undefined) : "";
+}
+
 function renderFields() {
   const mode = waveform();
   const multi = mode === COMB_MODE;
   const noise = isNoiseFM();
   const active = activeBands();
   const count = active.length;
-  element("band-hint").textContent = noise
-    ? isFixedNoiseMode() ? "四路固定频段　·　不可手动修改" : `可多选　·　每段${NOISE_BANDWIDTH_HINT}`
-    : mode ? specialBandHint(active[0], mode) : "";
+  renderBandHint();
   const settings = element("frequency-settings");
   settings.hidden = noise || !count;
   settings.classList.toggle("setting-group--comb", multi);
@@ -361,6 +372,7 @@ function activeInputs() {
 }
 
 function selectionError() {
+  if (currentState?.attenuation?.some((row) => row.phase === "writing")) return "请等待功放衰减值保存应答";
   if (aimedError) return aimedError;
   if (!bands || (!selectedNarrowChannels().length && !activeBands().length)) {
     return "请勾选窄带通道，或选择波形和频段";
@@ -381,6 +393,9 @@ function renderOutputActions() {
   }
   button.querySelector("span").textContent = label;
   const remoteOwner = currentInterfaceState?.owner && currentInterfaceState.owner.transport !== "local";
+  const run = activeRun(currentInterfaceState?.run) ? currentInterfaceState.run : undefined;
+  const preset = run ? plannedSignal06Preset(bands.special, run.plan) : signal06Preset(activeBands()[0], waveform());
+  renderAttenuation(currentState, locked || pending.connection, remoteOwner, preset?.startupAttenuationDB);
   button.disabled = phase === "stopping" || (locked ? pending.stop :
     !connected || !!error || selectionBusy() || pending.connection || remoteOwner || !!currentInterfaceState?.storageError);
   if ((!locked || !connected) && element("output-error").textContent === exitBlockedMessage) setError("output-error");
@@ -398,7 +413,6 @@ function renderOutputActions() {
   if (currentInterfaceState?.storageError) hint.textContent = currentInterfaceState.storageError;
   hint.dataset.tone = combPreview.message() || aimedError ? "error" : "neutral";
   hint.hidden = !hint.textContent;
-  const run = activeRun(currentInterfaceState?.run) ? currentInterfaceState.run : undefined;
   const names = locked && run ? plannedOutputNames(run.plan) : [...activeBands().map(({ source }) => sourceName(source)),
     ...narrow.map((address) => "PA" + address)];
   const selection = element("selection");
@@ -471,6 +485,7 @@ function renderState(state) {
   if (locked) element("version-query").disabled = true;
 
   if (!bands) initializeBands(state);
+  if (previous?.attenuation?.[5]?.value !== state.attenuation?.[5]?.value) renderBandHint();
   renderOutputActions();
   renderOutputStatus(state);
 

@@ -68,7 +68,7 @@ func (f Frame) IsLogRequestEcho(query bool) bool {
 		return f.Address == 0 && len(f.Params) == 0
 	case 0x13:
 		return f.Address >= 1 && f.Address <= 6 && len(f.Params) == 0
-	case 0x0D, 0x21, 0x28, 0x2C, 0x31, 0x32, 0x33:
+	case 0x0D, 0x21, 0x24, 0x28, 0x2C, 0x31, 0x32, 0x33, 0x90:
 		if len(f.Params) > 0 {
 			var params logFields
 			params.request(f, query)
@@ -148,6 +148,14 @@ func (fields *logFields) request(f Frame, query bool) {
 			fields.add(1, "address", "通道地址", logAddress(p[i]))
 			fields.param(1, "链路开关", logSwitch(p[i+1]))
 		}
+	case f.Function == 0x24 && single && n == 3 && p[0] <= 1 && p[1] == f.Address && p[2] <= 10:
+		fields.param(1, "读写控制", []string{"读取", "写入保存"}[p[0]])
+		fields.add(1, "address", "通道地址", logAddress(p[1]))
+		if p[0] == 0 {
+			fields.param(1, "占位字节", "读取时忽略")
+		} else {
+			fields.param(1, "功放 ATT", fmt.Sprintf("%d 档", p[2]))
+		}
 	case f.Function == 0x28 && single && query:
 		expected, _ := LegacyFrequencyQueryPayload(int(f.Address))
 		if bytes.Equal(p, expected) {
@@ -192,6 +200,15 @@ func (fields *logFields) request(f Frame, query bool) {
 func (fields *logFields) reply(f Frame, query bool) {
 	p := f.Params
 	switch {
+	case f.Function == 0x24:
+		if value, write, ok := f.LegacyATTResult(); ok {
+			if write {
+				fields.add(1, "address", "写入通道", logAddress(p[0]))
+			} else {
+				fields.param(1, "读取结果", "成功")
+			}
+			fields.param(1, "功放 ATT", fmt.Sprintf("%d 档", value))
+		}
 	case f.Function == 0x0B:
 		if _, err := f.DeviceVersion(); err == nil {
 			fields.param(1, "主版本号", strconv.Itoa(int(p[0])))

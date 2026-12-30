@@ -153,7 +153,11 @@ func (c *Controller) applyResponseLocked(frame protocol.Frame) int {
 	if frame.Ack == 0xFF {
 		return c.ignoredReplyLocked()
 	}
-	if function == 0x21 {
+	if function == 0x24 {
+		if !c.applyATTReplyLocked(frame) {
+			return c.ignoredReplyLocked()
+		}
+	} else if function == 0x21 {
 		if !c.applyLegacyEnableResponseLocked(frame) {
 			return c.ignoredReplyLocked()
 		}

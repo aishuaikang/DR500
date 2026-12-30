@@ -4,14 +4,14 @@ import { integerError, noiseBandwidthError, frequencyError } from "../frontend/f
 import { BANDWIDTH_OPTIONS, DEFAULT_BANDWIDTH, pastePoints, POINT_LIMIT } from "../frontend/point-editor.js";
 
 test("噪声调频带宽至少 20 MHz，可覆盖整个通道", () => {
-  const field = (value) => ({ value: String(value), min: 300, max: 1000 });
+  const field = (value) => ({ value: String(value), min: 70, max: 1000 });
   const error = (start, stop) => noiseBandwidthError(field(start), field(stop));
   assert.match(error(750, 749), /不能小于/);
   for (const width of [0, 19]) {
-    assert.equal(error(300, 300 + width), `当前 ${width} MHz，带宽至少 20 MHz`);
+    assert.equal(error(70, 70 + width), `当前 ${width} MHz，带宽至少 20 MHz`);
   }
-  for (const width of [20, 21, 49, 50, 51, 100, 199, 200, 201, 400, 700]) {
-    assert.equal(error(300, 300 + width), "");
+  for (const width of [20, 21, 49, 50, 51, 100, 199, 200, 201, 400, 700, 930]) {
+    assert.equal(error(70, 70 + width), "");
   }
   assert.equal(error(980, 1000), "");
   assert.equal(error("", 950), "");
@@ -19,7 +19,7 @@ test("噪声调频带宽至少 20 MHz，可覆盖整个通道", () => {
 });
 
 test("选中频段包括两端，同源的其他频段也不能越界", () => {
-  for (const [min, max] of [[300,1000], [1000,2000], [2000,4000], [4000,8000], [300,999], [1000,1999], [2000,3999], [4000,5999], [6000,8000]]) {
+  for (const [min, max] of [[70,1000], [1000,2000], [2000,4000], [4000,8000], [70,999], [1000,1999], [2000,3999], [4000,5999], [6000,8000]]) {
     const check = (value) => integerError({ min, max, value });
     assert.equal(check(String(min)), "");
     assert.equal(check(String(max)), "");
@@ -28,7 +28,7 @@ test("选中频段包括两端，同源的其他频段也不能越界", () => {
 });
 
 test("整千频段上界可作为截止频率，19 MHz或超出上界仍被拒绝", () => {
-  for (const [min, max] of [[300, 1000], [1000, 2000], [2000, 4000], [4000, 8000]]) {
+  for (const [min, max] of [[70, 1000], [1000, 2000], [2000, 4000], [4000, 8000]]) {
     const check = (start, value) => frequencyError({
       value, min, max, matches: (selector) => selector.includes(".noise-stop"),
       parentElement: { querySelector: () => ({ value: start, min, max }) },
@@ -41,7 +41,7 @@ test("整千频段上界可作为截止频率，19 MHz或超出上界仍被拒�
 });
 
 test("特殊波形按整千分界提示，边界频点需选择下一段，8000 MHz可用", () => {
-  for (const [min, max, displayHighMHz] of [[300,999,1000],[1000,1999,2000],[2000,3999,4000],[4000,5999,6000]]) {
+  for (const [min, max, displayHighMHz] of [[70,999,1000],[1000,1999,2000],[2000,3999,4000],[4000,5999,6000]]) {
     const check = value => frequencyError({
       value,min,max,dataset:{displayHighMHz:String(displayHighMHz)},matches:selector=>selector.includes(".point-frequency"),
     });

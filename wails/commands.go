@@ -314,9 +314,14 @@ func (c *Controller) PreviewSpecial(request SpecialRequest) SpecialPreview {
 	} else {
 		pa, band, _ := protocol.Signal6RouteForFrequency(frequencies[0])
 		preset := band.StartupForMode(request.Mode)
-		route = fmt.Sprintf("功放%d（%d～%d MHz），启动前自动设置衰减为 %d dB", pa, band.LowMHz, band.DisplayHighMHz(), preset.StartupAttenuationDB)
-		if preset.PowerNoteW > 0 {
-			route += fmt.Sprintf("，功率备注 %d W", preset.PowerNoteW)
+		route = fmt.Sprintf("功放%d（%d～%d MHz）", pa, band.LowMHz, band.DisplayHighMHz())
+		if db, manual := c.manualSignal06(); manual {
+			route += fmt.Sprintf("，启动前沿用手动衰减 %.3f dB", db)
+		} else {
+			route += fmt.Sprintf("，启动前自动设置衰减为 %d dB", preset.StartupAttenuationDB)
+			if preset.PowerNoteW > 0 {
+				route += fmt.Sprintf("，功率备注 %d W", preset.PowerNoteW)
+			}
 		}
 	}
 	preview.RouteHint = fmt.Sprintf("Signal%02d 将使用%s。", source, route)
@@ -389,7 +394,15 @@ func (c *Controller) StartSpecial(request SpecialRequest) error {
 		}
 		preset := band.StartupForMode(request.Mode)
 		label := fmt.Sprintf("Signal06 启动前自动衰减=%d dB", preset.StartupAttenuationDB)
-		if err := c.sendCommand(source, 0x90, preset.StartupAttenuationPayload(), label); err != nil {
+		attenuation := preset.StartupAttenuationPayload()
+		if db, manual := c.manualSignal06(); manual {
+			attenuation, err = protocol.AttenuationPayloadDB(db)
+			if err != nil {
+				return c.reportError(err)
+			}
+			label = fmt.Sprintf("Signal06 启动前沿用手动衰减=%.3f dB", db)
+		}
+		if err := c.sendCommand(source, 0x90, attenuation, label); err != nil {
 			return err
 		}
 	}
@@ -424,7 +437,11 @@ func (c *Controller) SetAttenuation(request AttenuationRequest) error {
 	if err != nil {
 		return c.reportError(err)
 	}
-	return c.sendCommand(source, 0x90, payload, fmt.Sprintf("Signal%02d 衰减=%.3fdB", source, request.DB))
+	description := fmt.Sprintf("Signal%02d 衰减=%.3fdB", source, request.DB)
+	if source == 5 {
+		return c.sendSignal05Attenuation(payload, description)
+	}
+	return c.sendCommand(source, 0x90, payload, description)
 }
 
 func (c *Controller) QuerySpecialPAStatus(source int) error {

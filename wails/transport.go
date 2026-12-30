@@ -220,6 +220,8 @@ func (c *Controller) closeSession(session *connectionSession, reason string) {
 }
 
 func (c *Controller) resetDisconnectedStateLocked() {
+	c.state.Attenuation = [6]AttenuationState{}
+	c.attDeadlines = [4]time.Time{}
 	c.startingOutput = false
 	c.cancelOutputTimerLocked()
 	c.state.RecentStops = nil

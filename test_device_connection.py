@@ -162,7 +162,7 @@ class DeviceConnectionTests(unittest.TestCase):
         w.attenuation_spin.setValue(12.345)
         w.multi_bandwidth_edit.setText("2")
         for preferred, center_mhz, standard_db, comb_db in (
-            (6, 300, 20, 5), (0, 1500, 20, 10), (0, 3999, 20, 10),
+            (6, 70, 20, 5), (0, 299, 20, 5), (0, 1500, 20, 10), (0, 3999, 20, 10),
             (6, 4000, 5, 1), (0, 5999, 5, 1),
         ):
             w.special_source_combo.setCurrentIndex(w.special_source_combo.findData(preferred))

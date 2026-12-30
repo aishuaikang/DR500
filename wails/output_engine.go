@@ -152,7 +152,7 @@ func planDefenseOutput(request OutputRequest, plan OutputPlan) (OutputPlan, erro
 			break
 		}
 		if !found {
-			return plan, errors.New("中心频点必须在 300～8000 MHz 内")
+			return plan, fmt.Errorf("中心频点必须在 %d～8000 MHz 内", protocol.MinFrequencyMHz)
 		}
 	}
 	for _, entry := range plan.Noise {

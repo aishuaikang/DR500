@@ -26,7 +26,7 @@ func noiseTimer(c *Controller, address int) *time.Timer {
 func TestNoiseDefaultFrequencyRanges(t *testing.T) {
 	cards := NewController().GetState().Legacy
 	want := []LegacyFrequencyInput{{1, 750, 800}, {2, 1500, 1550}, {3, 2400, 2450}, {4, 5600, 5650}}
-	bounds := [4][2]int{{300, 1000}, {1000, 2000}, {2000, 4000}, {4000, 8000}}
+	bounds := [4][2]int{{70, 1000}, {1000, 2000}, {2000, 4000}, {4000, 8000}}
 	if len(cards) != len(want) {
 		t.Fatalf("期望 %d 路噪声调频，实际 %d 路", len(want), len(cards))
 	}
@@ -47,6 +47,7 @@ func TestNoiseSingleChannelUsesItsOwnAddress(t *testing.T) {
 		band LegacyFrequencyInput
 		want string
 	}{
+		{LegacyFrequencyInput{1, 70, 1000}, "01 01 00 46 03 E8"},
 		{LegacyFrequencyInput{1, 700, 900}, "01 01 02 BC 03 84"},
 		{LegacyFrequencyInput{2, 1500, 1700}, "01 02 05 DC 06 A4"},
 		{LegacyFrequencyInput{3, 2400, 2600}, "01 03 09 60 0A 28"},

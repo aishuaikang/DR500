@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { aimedNoiseRange, DEFENSE_MODES, DEFENSE_NOISE_PRESETS } from "../frontend/defense-modes.js";
 
-const noiseBands = Object.freeze([[300, 1000], [1000, 2000], [2000, 4000], [4000, 8000]]
+const noiseBands = Object.freeze([[70, 1000], [1000, 2000], [2000, 4000], [4000, 8000]]
   .map(([lowMHz, highMHz], index) => Object.freeze({ source: index + 1, lowMHz, highMHz })));
 
 test("四种模式复用现有波形，预设频段与截图一致", () => {
@@ -34,7 +34,8 @@ test("普通中心频点按所属信号源取前后各 40 MHz", () => {
 
 test("每个信号源的边界及距边界 40 MHz 处均保持 80 MHz 总带宽", () => {
   for (const [center, source, startMHz, stopMHz] of [
-    [300, 1, 300, 380], [339, 1, 300, 380], [340, 1, 300, 380], [341, 1, 301, 381],
+    [70, 1, 70, 150], [109, 1, 70, 150], [110, 1, 70, 150], [111, 1, 71, 151],
+    [299, 1, 259, 339], [300, 1, 260, 340],
     [959, 1, 919, 999], [960, 1, 920, 1000], [995, 1, 920, 1000], [999, 1, 920, 1000],
     [1000, 2, 1000, 1080], [1040, 2, 1000, 1080], [1041, 2, 1001, 1081],
     [1959, 2, 1919, 1999], [1960, 2, 1920, 2000], [1999, 2, 1920, 2000],
@@ -48,7 +49,7 @@ test("每个信号源的边界及距边界 40 MHz 处均保持 80 MHz 总带宽"
 });
 
 test("覆盖全部整数频点：路由正确、带宽固定、不越界且包含输入中心", () => {
-  for (let center = 300; center <= 8000; center++) {
+  for (let center = 70; center <= 8000; center++) {
     const source = center < 1000 ? 1 : center < 2000 ? 2 : center < 4000 ? 3 : 4;
     const band = noiseBands[source - 1];
     const range = aimedNoiseRange(noiseBands, center);
@@ -80,7 +81,7 @@ test("空值、小数、非数字及超出信号源范围的中心频点都不�
   for (const input of ["900.5", 900.5, "900.0", "abc", "900MHz", "1e3", "0x1000", "+300", "-300", NaN, Infinity, true, [900], {}, Number.MAX_SAFE_INTEGER + 1]) {
     assert.throws(() => aimedNoiseRange(noiseBands, input), /中心频点需为 MHz 整数/, String(input));
   }
-  for (const input of ["0", "299", "8001", "999999"]) {
+  for (const input of ["0", "69", "8001", "999999"]) {
     assert.throws(() => aimedNoiseRange(noiseBands, input), /中心频点不在可用信号源频段内/, input);
   }
   assert.throws(() => aimedNoiseRange([noiseBands[0], noiseBands[2]], "1500"), /中心频点不在可用信号源频段内/);

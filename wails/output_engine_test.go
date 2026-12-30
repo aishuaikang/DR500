@@ -45,7 +45,7 @@ func TestPlanOutputDefensePresetAndAim(t *testing.T) {
 			}
 		})
 	}
-	for centerMHz := 300; centerMHz <= 8000; centerMHz++ {
+	for centerMHz := 70; centerMHz <= 8000; centerMHz++ {
 		request := engineRequest()
 		request.Name, request.CenterMHz = "aimed", centerMHz
 		plan := enginePlan(t, request)
@@ -58,7 +58,7 @@ func TestPlanOutputDefensePresetAndAim(t *testing.T) {
 		case centerMHz >= 1000:
 			address = 2
 		}
-		bounds := [4][2]int{{300, 1000}, {1000, 2000}, {2000, 4000}, {4000, 8000}}
+		bounds := [4][2]int{{70, 1000}, {1000, 2000}, {2000, 4000}, {4000, 8000}}
 		changed := 0
 		for index, entry := range plan.Noise {
 			if entry.Address != address {
@@ -101,7 +101,7 @@ func TestPlanOutputRejectsInvalidRequests(t *testing.T) {
 		{name: "覆盖固定频段", change: func(r *OutputRequest) {
 			r.Noise = []LegacyFrequencyInput{{Address: 1, StartMHz: 500, StopMHz: 580}}
 		}},
-		{name: "定频下限", change: func(r *OutputRequest) { r.Name, r.CenterMHz = "aimed", 299 }},
+		{name: "定频下限", change: func(r *OutputRequest) { r.Name, r.CenterMHz = "aimed", 69 }},
 		{name: "定频上限", change: func(r *OutputRequest) { r.Name, r.CenterMHz = "aimed", 8001 }},
 		{name: "未知模式", change: func(r *OutputRequest) { r.Name = "invalid" }},
 		{name: "空噪声选择", change: func(r *OutputRequest) {
@@ -142,7 +142,7 @@ func TestPlanOutputRejectsInvalidRequests(t *testing.T) {
 func TestPlanOutputAimedSharedBoundariesKeepNextSource(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ centerMHz, address, startMHz, stopMHz int }{
-		{300, 1, 300, 380}, {995, 1, 920, 1000}, {999, 1, 920, 1000},
+		{70, 1, 70, 150}, {300, 1, 260, 340}, {995, 1, 920, 1000}, {999, 1, 920, 1000},
 		{1000, 2, 1000, 1080}, {1995, 2, 1920, 2000}, {1999, 2, 1920, 2000},
 		{2000, 3, 2000, 2080}, {3995, 3, 3920, 4000}, {3999, 3, 3920, 4000},
 		{4000, 4, 4000, 4080}, {8000, 4, 7920, 8000},
@@ -899,7 +899,22 @@ func TestOutputEngineOldOFFCannotConfirmNewAmbiguousStart(t *testing.T) {
 			if test.emptyTargets {
 				stopTargets = emptyOutputTargets()
 			}
+			// Wait for Stop to capture the in-flight startup before releasing the
+			// failed write. A nonblocking result check alone can run before Stop.
+			canceled := make(chan struct{})
+			engine.mu.Lock()
+			cancel := engine.startup.cancel
+			engine.startup.cancel = func() {
+				cancel()
+				close(canceled)
+			}
+			engine.mu.Unlock()
 			stopped := stopEngineTask(t, engine, stopTargets)
+			select {
+			case <-canceled:
+			case <-time.After(time.Second):
+				t.Fatal("关闭流程未接管正在写入的启动任务")
+			}
 			engineTaskPending(t, stopped)
 			releaseWrite()
 			if err := engineTaskResult(t, started); err == nil {

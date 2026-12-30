@@ -1,10 +1,14 @@
 package main
 
 import (
+	_ "embed"
 	"errors"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 func interfaceWindowOptions(name string, screen *application.Screen) application.WebviewWindowOptions {
 	options := application.WebviewWindowOptions{
@@ -13,9 +17,9 @@ func interfaceWindowOptions(name string, screen *application.Screen) application
 	}
 	switch name {
 	case "maintenance":
-		options.Title, options.URL = "DR500 运维台", "/maintenance.html"
+		options.Title, options.URL = "运维台 · 信号控制系统", "/maintenance.html"
 	case "interface-settings":
-		options.Title, options.URL = "DR500 接口设置", "/interface-settings.html"
+		options.Title, options.URL = "接口设置 · 信号控制系统", "/interface-settings.html"
 		options.Width, options.Height = 1040, 780
 	}
 	if screen != nil {
@@ -122,8 +126,8 @@ func (service *WindowService) installInterfaceTray(interfaces *InterfaceService)
 	tray.SetIcon(appIcon).SetMenu(menu).OnClick(func() {
 		service.reportInterfaceError(service.OpenMaintenance())
 	})
-	tray.SetLabel("DR500")
-	tray.SetTooltip("DR500 接口服务 · 点击打开运维台")
+	tray.SetLabel("信号控制系统")
+	tray.SetTooltip("信号控制系统 · 点击打开运维台")
 	service.mu.Lock()
 	service.interfaceTray = tray
 	service.mu.Unlock()

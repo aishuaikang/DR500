@@ -26,7 +26,7 @@ class DeviceProtocolTest(unittest.TestCase):
             5: SIGNAL06_ATTENUATION_5_DB, 1: SIGNAL06_ATTENUATION_1_DB,
         }
         for pa, frequencies, standard_db, comb_db in (
-            (1, (300, 999), 20, 5),
+            (1, (70, 299, 999), 20, 5),
             (2, (1000, 1999), 20, 10),
             (3, (2000, 3999), 20, 10),
             (4, (4000, 5999), 5, 1),
@@ -39,7 +39,7 @@ class DeviceProtocolTest(unittest.TestCase):
                         self.assertEqual((route, db), (pa, expected_db))
                         self.assertEqual(build_frame(6, 0x90, payload), frames[expected_db])
                 self.assertEqual(signal6_startup_settings(frequency_mhz)[1], standard_db)
-        for frequency_mhz in (299, 6000):
+        for frequency_mhz in (69, 6000):
             with self.assertRaises(ProtocolError):
                 signal6_startup_settings(frequency_mhz, 0x28)
         with self.assertRaises(ProtocolError):
@@ -126,6 +126,10 @@ class DeviceProtocolTest(unittest.TestCase):
                 for i, (frequency, bandwidth) in enumerate(zip(frequencies, bandwidths)):
                     point = payload[3 + 3 * i:6 + 3 * i]
                     self.assertEqual(point, frequency.to_bytes(2, "big") + bytes([bandwidth]))
+
+    def test_first_band_limits(self):
+        self.assertEqual(LEGACY_BANDS[1][:2], (70, 1000))
+        self.assertEqual(legacy_frequency_payload([(1, 70, 1000)]), bytes.fromhex("01 01 00 46 03 E8"))
 
     def test_noise_bandwidth_range(self):
         for address, (low, high, _) in LEGACY_BANDS.items():

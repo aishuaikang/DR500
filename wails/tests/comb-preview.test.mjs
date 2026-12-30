@@ -47,7 +47,7 @@ test("小图和放大图的横轴固定为所选频段，增删频点和修改�
 
 test("梳状谱和梳状防御的整千横轴不会放行下一功放的中心频点", () => {
   for (const [lowMHz, highMHz, displayHighMHz] of [
-    [300,999,1000],[1000,1999,2000],[2000,3999,4000],[4000,5999,6000],
+    [70,999,1000],[1000,1999,2000],[2000,3999,4000],[4000,5999,6000],
   ]) {
     const band = {lowMHz,highMHz};
     const ranges = combRanges(draft([[highMHz], [displayHighMHz]]), band);

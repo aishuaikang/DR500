@@ -45,6 +45,7 @@ from signal_control_protocol import (
     LEGACY_BANDS,
     MAX_COMB_POINTS,
     MAX_COMB_SPAN_MHZ,
+    MIN_FREQUENCY_MHZ,
     MIN_NOISE_BANDWIDTH_MHZ,
     Frame,
     FrameStreamParser,
@@ -71,7 +72,7 @@ from signal_control_protocol import (
     validate_external_frequencies,
 )
 
-APP_TITLE = "DR500 功放与信号源控制上位机"
+APP_TITLE = "信号控制系统"
 DEFAULT_HOST = "192.168.100.109"
 DEFAULT_PORT = 8082
 MAX_LOG_ENTRIES = 2000
@@ -479,7 +480,7 @@ class MainWindow(QMainWindow):
         self.special_source_combo = QComboBox()
         self.special_source_combo.addItem("自动选择（推荐）", 0)
         self.special_source_combo.addItem("Signal05 · 6000～8000MHz · 功放4", 5)
-        self.special_source_combo.addItem("Signal06 · 300～5999MHz · 全局独占", 6)
+        self.special_source_combo.addItem(f"Signal06 · {MIN_FREQUENCY_MHZ}～5999MHz · 全局独占", 6)
         self.special_mode_combo = QComboBox()
         self.special_mode_combo.addItem("单音 0x31", 0x31)
         self.special_mode_combo.addItem("双音 0x32", 0x32)
@@ -487,7 +488,7 @@ class MainWindow(QMainWindow):
         self.special_mode_combo.addItem("梳状谱 0x28", 0x28)
 
         self.center_frequency_spin = QSpinBox()
-        self.center_frequency_spin.setRange(300, 8000)
+        self.center_frequency_spin.setRange(MIN_FREQUENCY_MHZ, 8000)
         self.center_frequency_spin.setValue(4500)
         self.center_frequency_spin.setSuffix(" MHz")
         self.offset_spin = QSpinBox()
@@ -1111,7 +1112,7 @@ class MainWindow(QMainWindow):
                 text += "。界面填写实际6～8GHz输出频率，下发前自动减去5GHz。"
             else:
                 pa, db, _ = signal6_startup_settings(frequencies[0], mode)
-                band = ("300～999MHz", "1～2GHz", "2～4GHz", "4～6GHz")[pa - 1]
+                band = (f"{MIN_FREQUENCY_MHZ}～999MHz", "1～2GHz", "2～4GHz", "4～6GHz")[pa - 1]
                 text = f"启动前自动设置衰减为 {db} dB。"
                 if is_comb and pa == 1:
                     text += "功率备注 110 W。"
@@ -1411,7 +1412,7 @@ class MainWindow(QMainWindow):
             bar.setValue(bar.value() + self.log_edit.cursorRect(anchor).top() - top)
 
     def _save_log(self) -> None:
-        default_name = f"DR500_log_{datetime.now():%Y%m%d_%H%M%S}.txt"
+        default_name = f"signal_log_{datetime.now():%Y%m%d_%H%M%S}.txt"
         filename, _ = QFileDialog.getSaveFileName(
             self, "保存通信日志", str(Path.cwd() / default_name), "文本文件 (*.txt)"
         )

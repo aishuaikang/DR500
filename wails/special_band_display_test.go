@@ -10,7 +10,7 @@ import (
 func TestSpecialPreviewIntegerBandEdgesPreserveRouting(t *testing.T) {
 	c := NewController()
 	for _, test := range []struct{ centerMHz, pa, lowMHz, displayHighMHz int }{
-		{999, 1, 300, 1000}, {1000, 2, 1000, 2000},
+		{70, 1, 70, 1000}, {999, 1, 70, 1000}, {1000, 2, 1000, 2000},
 		{1999, 2, 1000, 2000}, {2000, 3, 2000, 4000},
 		{3999, 3, 2000, 4000}, {4000, 4, 4000, 6000}, {5999, 4, 4000, 6000},
 	} {
@@ -32,7 +32,7 @@ func TestSpecialPreviewIntegerBandEdgesPreserveRouting(t *testing.T) {
 
 func TestCombDefenseDisplayedEdgesKeepSourceSelection(t *testing.T) {
 	c := NewController()
-	for _, test := range [][3]int{{1000, 6, 2}, {2000, 6, 3}, {4000, 6, 4}, {6000, 5, 4}} {
+	for _, test := range [][3]int{{70, 6, 1}, {1000, 6, 2}, {2000, 6, 3}, {4000, 6, 4}, {6000, 5, 4}} {
 		plan, err := PlanOutput(OutputRequest{
 			Kind: "defense", Name: "comb", FrequenciesText: strconv.Itoa(test[0]), BandwidthsText: "1",
 			DurationSeconds: 60, NarrowChannels: []int{},

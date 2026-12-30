@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeRun, connectionFormValues, connectionSettings, connectionSettingsError, controlSource, deviceRows,
+import { activeRun, connectionFormValues, connectionSettings, connectionSettingsError, controlSource, deviceHeaderLabel, deviceRows,
   filteredLogs, heartbeatView, interfaceOutputState, mqttCredentialsChanged, mqttPasswordHint,
   plannedOutputNames, powerAmplifierRows, signalPowerRows } from "../frontend/interface-view.js";
 
 const emptyDevice = { connection:{phase:"connected"}, legacy:[], narrow:[], special:{activeOutputs:[]} };
+test("页头只简化自动生成的设备编号，保留自定义名称", () => {
+  assert.equal(deviceHeaderLabel("dr500-012345abcdef"), "设备 · 012345abcdef");
+  assert.equal(deviceHeaderLabel("现场 01"), "现场 01");
+  assert.equal(deviceHeaderLabel(), "接口服务");
+});
 const baseSettings = {
   deviceId:"dr500-01", heartbeatIntervalSeconds:2, heartbeatTimeoutSeconds:6, pollIntervalSeconds:5,
   tcp:{enabled:true,host:"127.0.0.1",port:9000,token:"",hasToken:true,maxClients:8,tls:false,certFile:"",keyFile:""},

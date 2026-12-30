@@ -1,6 +1,6 @@
 /* Light instrument finish, scoped to the operation window. */
 :root {
-  /* Match the tile and waveform in assets/dr500.svg. */
+  /* Match the tile and waveform in assets/signal.svg. */
   --dr500-bright: #3086ff;
   --dr500-blue: #1053d2;
   --dr500-deep: #072886;
@@ -34,7 +34,7 @@
   box-shadow: 0 1px 0 #fff;
 }
 .brand { gap: 10px; }
-.brand strong { font: 700 25px/1 Bahnschrift, "Segoe UI", sans-serif; padding-top: 4px; letter-spacing: -.6px; }
+.brand strong { font-size: 19px; font-weight: 650; }
 .brand::after { margin: 0 18px 0 9px; height: 20px; }
 .app-header h1 { font-size: 16px; }
 .app-mark { width: 31px; }

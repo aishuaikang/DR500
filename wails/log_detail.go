@@ -20,7 +20,7 @@ type LogDetail struct {
 
 func logDetailOptions(screen *application.Screen) application.WebviewWindowOptions {
 	options := application.WebviewWindowOptions{
-		Name: "log-detail", Title: "DR500 报文详情", URL: "/log-detail.html",
+		Name: "log-detail", Title: "报文详情 · 信号控制系统", URL: "/log-detail.html",
 		Width: 940, Height: 740, MinWidth: 640, MinHeight: 480,
 		Frameless: true, Mac: glassWindowOptions(), Screen: screen,
 	}

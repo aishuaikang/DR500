@@ -12,8 +12,8 @@ func TestInterfaceWindowRoutes(t *testing.T) {
 		title string
 		url   string
 	}{
-		{name: "maintenance", title: "DR500 运维台", url: "/maintenance.html"},
-		{name: "interface-settings", title: "DR500 接口设置", url: "/interface-settings.html"},
+		{name: "maintenance", title: "运维台 · 信号控制系统", url: "/maintenance.html"},
+		{name: "interface-settings", title: "接口设置 · 信号控制系统", url: "/interface-settings.html"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			options := interfaceWindowOptions(tc.name, nil)

@@ -1,5 +1,5 @@
 import * as api from "./api.js";
-import { activeRun, controlSource, deviceRows, filteredLogs, heartbeatView, interfaceOutputState,
+import { activeRun, controlSource, deviceHeaderLabel, deviceRows, filteredLogs, heartbeatView, interfaceOutputState,
   runPhaseLabel, timeLabel, transportLabel, transportView } from "./interface-view.js";
 import { createPowerAmplifierDisplay } from "./power-amplifiers.js";
 
@@ -50,7 +50,7 @@ function renderCards(state) {
     ["unconfirmed", "failed"].includes(run?.phase) ? "error" : activeRun(run) ? "warning" : "neutral");
   text("run-label", run?.plan?.label || "未启动");
   text("run-source", run ? `${transportLabel(run.source)}${run.clientId ? " / " + run.clientId : ""}` : controlSource(null, state.owner));
-  text("service-id", state.settings?.deviceId || "接口服务");
+  text("service-id", deviceHeaderLabel(state.settings?.deviceId));
   const output = interfaceOutputState(device, run, { stop: stopping });
   element("stop-output").disabled = !output.locked || output.phase === "stopping" || stopping;
   text("monitor-summary", run?.error || (activeRun(run) ? `任务 ${run.id} · ${runPhaseLabel(run.phase)}` : "关闭此窗口后，接口服务继续运行"));

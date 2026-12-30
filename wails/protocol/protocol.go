@@ -17,6 +17,7 @@ const (
 	FrameFixed                   = 0x15
 	FrameEnd                     = 0x7F
 	MaxParamLen                  = 248
+	MinFrequencyMHz              = 70
 	MinNoiseBandwidthMHz         = 20
 	MaxCombPoints                = 5
 	MaxCombSpanMHz               = 40
@@ -41,7 +42,7 @@ var FunctionText = map[byte]string{
 	0x0D: "关闭输出",
 	0x13: "状态查询",
 	0x21: "普通信号链路控制",
-	0x24: "旧信号源衰减",
+	0x24: "功放衰减值 ATT",
 	0x2C: "窄带功放控制",
 	0x31: "单音",
 	0x32: "双音",
@@ -56,7 +57,7 @@ type Band struct {
 }
 
 var LegacyBands = map[int]Band{
-	1: {300, 1000, "300–1000 MHz"},
+	1: {MinFrequencyMHz, 1000, fmt.Sprintf("%d–1000 MHz", MinFrequencyMHz)},
 	2: {1000, 2000, "1–2 GHz"},
 	3: {2000, 4000, "2–4 GHz"},
 	4: {4000, 8000, "4–8 GHz"},
@@ -89,7 +90,7 @@ func SpecialBands() [5]SourceBand {
 	low := StartupPreset{StartupAttenuationDB: 20}
 	high := StartupPreset{StartupAttenuationDB: 5}
 	return [5]SourceBand{
-		{6, 300, 999, low, StartupPreset{StartupAttenuationDB: 5, PowerNoteW: 110}},
+		{6, MinFrequencyMHz, 999, low, StartupPreset{StartupAttenuationDB: 5, PowerNoteW: 110}},
 		{6, 1000, 1999, low, StartupPreset{StartupAttenuationDB: 10}},
 		{6, 2000, 3999, low, StartupPreset{StartupAttenuationDB: 10}},
 		{6, 4000, 5999, high, StartupPreset{StartupAttenuationDB: 1}},
@@ -434,7 +435,7 @@ func Signal6RouteForFrequency(frequencyMHz int) (int, SourceBand, error) {
 			return index + 1, band, nil
 		}
 	}
-	return 0, SourceBand{}, fmt.Errorf("Signal06频率必须满足300～5999MHz")
+	return 0, SourceBand{}, fmt.Errorf("Signal06频率必须满足%d～5999MHz", MinFrequencyMHz)
 }
 
 func Signal6PAForFrequency(frequencyMHz int) (int, error) {
@@ -499,8 +500,11 @@ func ChooseExternalSource(frequenciesMHz []int, preferred int) (int, error) {
 	allSignal05 := true
 	allSignal06 := true
 	for _, frequency := range frequenciesMHz {
-		allSignal05 = allSignal05 && frequency >= 6000 && frequency <= 8000
-		allSignal06 = allSignal06 && frequency >= 300 && frequency < 6000
+		if frequency < MinFrequencyMHz || frequency > 8000 {
+			return 0, fmt.Errorf("频点必须在%d～8000MHz内", MinFrequencyMHz)
+		}
+		allSignal05 = allSignal05 && frequency >= 6000
+		allSignal06 = allSignal06 && frequency < 6000
 	}
 	if allSignal05 {
 		return 5, nil

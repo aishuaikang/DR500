@@ -2,7 +2,7 @@
 .interface-shell { position: fixed; inset: 0; height: 100%; display: flex; flex-direction: column; overflow: clip; background: #f2f5f9; }
 .interface-header { height: 58px; padding-inline: var(--interface-gutter) 6px; background: linear-gradient(#fff,#f7f9fc); }
 .interface-header .brand { gap: 8px; }
-.interface-header .brand strong { font: 700 23px/1 "Segoe UI", sans-serif; letter-spacing: -.5px; }
+.interface-header .brand strong { font-size: 19px; font-weight: 650; }
 .interface-header .brand::after { margin-inline: 9px 4px; }
 .interface-header h1 { font-size: 17px; font-weight: 650; }
 .interface-header-id { min-width: 0; margin-left: auto; margin-right: 12px; color: var(--interface-quiet); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }

@@ -132,7 +132,7 @@ func (service *WindowService) OpenLogs() error {
 		return nil
 	}
 	log := service.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "logs", Title: "DR500 通信日志", URL: "/logs.html",
+		Name: "logs", Title: "通信日志 · 信号控制系统", URL: "/logs.html",
 		InitialPosition: application.WindowXY, X: rect.X, Y: rect.Y,
 		Width: rect.Width, Height: rect.Height, DisableResize: true,
 		Frameless: true, Mac: glassWindowOptions(),

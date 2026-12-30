@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>报文生成器 · 信号控制系统</title>
+<style>
+  :root {
+    --ink: #192638; --muted: #607085; --line: #dce3ec; --blue: #1053d2;
+    --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+    font: 14px/1.5 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+    color: var(--ink); background: #f3f6fa; color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body, h1, h2, h3, p { margin: 0; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button, select, input[type=checkbox] { cursor: pointer; }
+  button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; font-weight: 550;
+    border: 1px solid transparent; border-radius: 7px; padding: 7px 12px; background: transparent; white-space: nowrap; }
+  button:disabled { opacity: .48; cursor: default; }
+  button:enabled:hover { color: var(--blue); background: #e7f0ff; }
+  :focus-visible { outline: 3px solid #96baff; outline-offset: 2px; }
+  .icon { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .outline { background: white; border-color: #cfd8e4; }
+  .primary { background: var(--blue); border-color: #0a4bc3; color: white; padding-inline: 17px; box-shadow: 0 1px 2px #12356a18; }
+  .primary:enabled:hover { background: #0949ba; color: white; }
+  .line { display: flex; align-items: center; gap: 10px; }
+  .end { margin-inline-start: auto; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .top { background: white; border-bottom: 1px solid var(--line); }
+  .top > div, main { max-width: 1200px; margin-inline: auto; padding-inline: clamp(18px, 3vw, 36px); }
+  .top > div { min-height: 68px; }
+  .logo { width: 33px; height: 33px; }
+  .brand { font: 650 19px/1 'Segoe UI', sans-serif; letter-spacing: 0; }
+  h1 { font-size: 17px; font-weight: 600; border-left: 1px solid #d9dfe8; padding-left: 18px; margin-left: 8px; }
+  .offline { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; }
+  main { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: clamp(20px, 3vw, 38px); padding-block: 28px 44px; }
+  nav { align-self: start; }
+  .group { padding: 0 10px; margin: 19px 0 5px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .06em; }
+  nav button { padding: 8px 11px; width: 100%; justify-content: space-between; font-weight: 450; }
+  nav small { font: 13px var(--mono); color: var(--muted); }
+  nav button[aria-current=true] { color: #094fc7; background: #e0ebff; border-color: #c8dcff; font-weight: 650; }
+  nav button[aria-current=true] small { color: inherit; font-weight: 600; }
+  nav button:first-child { justify-content: flex-start; gap: 10px; background-color: white; border-color: var(--line); padding-block: 10px; }
+  nav button:first-child[aria-current=true] { color: white; background: var(--blue); border-color: var(--blue); }
+  #picker { display: none; }
+  article { display: grid; align-content: start; gap: 20px; min-width: 0; }
+  .panel, dialog { min-width: 0; background: white; border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 2px 4px #183b6906; }
+  .panel { padding: 22px 26px 24px; }
+  h2 { font-size: 18px; font-weight: 650; line-height: 1.45; }
+  .heading { margin-bottom: 19px; }
+  .heading button { font-size: 13px; color: #40536b; }
+  .heading button:last-child { margin-right: -9px; }
+  .heading button + button { margin-left: -8px; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 18px; align-items: end; }
+  .control { display: grid; gap: 7px; min-width: 0; font-weight: 550; }
+  .control small { font: 12px var(--mono); color: var(--muted); margin-left: 5px; }
+  .box, textarea, select { border: 1px solid #c6d0df; background: white; border-radius: 7px; min-width: 0; width: 100%; color: var(--ink); }
+  .box { display: flex; align-items: center; gap: 7px; padding-inline: 12px; height: 42px; font: 15px var(--mono); }
+  .box:focus-within, textarea:focus, select:focus { outline: none; border-color: #4686ed; box-shadow: 0 0 0 3px #e6efff; }
+  .box:has([aria-invalid=true]), textarea[aria-invalid=true] { border-color: #dc584b; }
+  .box:has([readonly]) { background: #f5f7fa; color: #59697f; }
+  .box span { color: var(--muted); font-size: 13px; }
+  .box input { min-width: 0; width: 100%; height: 100%; border: 0; outline: none; background: transparent; font-weight: 550; padding: 0; }
+  .hex input { text-transform: uppercase; font-size: 17px; }
+  .hex .box > span { font-size: 15px; }
+  textarea { display: block; resize: vertical; min-height: 77px; padding: 10px 12px; font: 15px/1.65 var(--mono); overflow-wrap: anywhere; }
+  select { height: 42px; padding: 0 8px; font-weight: 450; }
+  #params { margin-top: 21px; padding-top: 18px; border-top: 1px solid #e6ebf2; display: grid; gap: 12px; }
+  #params:empty { display: none; }
+  .range-row { display: grid; grid-template-columns: minmax(100px,1fr) repeat(2,minmax(0,1fr)); align-items: end; gap: 18px; }
+  .channel { min-height: 42px; display: flex; gap: 8px; align-items: center; font: 600 15px var(--mono); }
+  input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--blue); margin: 0; }
+  .checksum-option { cursor: pointer; width: fit-content; margin-top: 14px; }
+  .channel-info { align-self: center; }
+  .channel-info .channel { min-height: 29px; }
+  .range-row:has(input[type=checkbox]:not(:checked):not([hidden])) .box { background: #f5f7fa; }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .switch-row select { max-width: 175px; }
+  .point { display: grid; grid-template-columns: 26px 1fr 1fr 32px; align-items: end; gap: 10px; }
+  .point > span, .point > button { height: 42px; display: grid; place-items: center; color: var(--muted); font: 13px var(--mono); }
+  .point > button { font-size: 20px; padding: 0; }
+  .points { display: grid; gap: 10px; }
+  .points + button { justify-self: start; color: var(--blue); }
+  #hint { margin-top: 14px; display: flex; align-items: flex-start; gap: 7px; }
+  #hint svg { flex: none; margin-top: 1px; width: 16px; height: 16px; }
+  .error { color: #b52920; font-size: 14px; margin-top: 12px; }
+  .error:empty, #message:empty { display: none; }
+  .result-bar { flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+  .result-bar h2 { margin-right: -4px; }
+  .formats { display: inline-flex; border: 1px solid var(--line); padding: 3px; background: #f2f5f9; border-radius: 8px; }
+  .formats button { font-size: 13px; color: #526478; font-weight: 500; padding: 4px 11px; border-radius: 5px; }
+  .formats button[aria-pressed=true] { color: var(--blue); background: white; box-shadow: 0 1px 4px #182d4f21; }
+  .wire { background: #122339; border-radius: 9px; padding: 21px 22px 16px; color: #f2f7ff; }
+  #output { margin: 0; display: block; white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: 13.2em; overflow: auto; scrollbar-width: thin; scrollbar-color: #63829d transparent;
+    font: 550 clamp(17px,1.67vw,22px)/1.65 var(--mono); letter-spacing: .025em; word-spacing: .1em; user-select: all; }
+  #output .active { background: #425975; outline: 2px solid #425975; border-radius: 3px; }
+  .address { color: #71d8ff; } .function { color: #c6afff; } .length { color: #6fe0c2; } .checksum { color: #ffcc77; }
+  .frame-info { border-top: 1px solid #324256; margin-top: 17px; padding-top: 13px; color: #bbcbde; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 24px; font-size: 13px; }
+  .frame-info b { font: 600 14px var(--mono); margin-left: 4px; }
+  .frame-info > span:last-child { display: inline-flex; gap: 6px; align-items: center; margin-left: auto; color: #7de4c0; }
+  #message { font-size: 13px; margin-top: 10px; color: #247055; }
+  #message.error { color: #b52920; }
+  .fields-bar { margin: 21px 0 11px; }
+  .fields-bar h3 { font-size: 14px; font-weight: 600; }
+  .fields-bar .muted { font-size: 12px; }
+  #fields { display: grid; grid-template-columns: repeat(6,1fr) minmax(100px,2.7fr) 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .field { display: flex; flex-direction: column; text-align: center; min-width: 0; border-left: 1px solid var(--line); }
+  .field:first-child { border-left: none; }
+  .field span { font-size: 12px; padding: 8px 1px; color: #566981; background: #f5f7fb; white-space: nowrap; }
+  .field code { padding: 10px 4px; font: 550 14px/1.6 var(--mono); margin: auto 0;
+    max-height: 8em; overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere; }
+  .field:hover, .field:hover span { background: #e8f1ff; }
+  .field .address { color: #006caa; } .field .function { color: #7646b7; } .field .length { color: #00775c; } .field .checksum { color: #a65606; }
+  dialog { width: min(560px, 92%); color: var(--ink); padding: 24px; box-shadow: 0 18px 70px #08142326; }
+  dialog::backdrop { background: #0f233f68; }
+  dialog textarea { margin-block-start: 16px; min-height: 130px; }
+  dialog .line { margin-top: 20px; justify-content: end; }
+  @media (max-width:1010px) {
+    main { grid-template-columns: 172px minmax(0,1fr); gap: 18px; }
+    .panel { padding: 19px; }
+    #fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .field:nth-child(3n+1) { border-left: none; }
+    .field:nth-child(n+4) { border-top: 1px solid var(--line); }
+    .field code { padding-block: 6px; }
+  }
+  @media (max-width:820px) {
+    nav { display: none; }
+    #picker { display: flex; gap: 12px; align-items: center; font-weight: 600; white-space: nowrap; }
+    main { grid-template-columns: 1fr; padding-block: 16px; gap: 14px; }
+    article { gap: 14px; }
+    .offline { display: none; }
+    .top .outline { font-size: 13px; }
+  }
+  @media (max-width:600px) {
+    .top > div { min-height: 56px; gap: 7px; }
+    .brand { font-size: 15px; } .logo { width: 27px; }
+    h1 { font-size: 15px; padding-left: 9px; margin-left: 2px; }
+    .top > div, main { padding-inline: 12px; }
+    .panel { padding: 15px; border-radius: 10px; }
+    .heading { gap: 2px; margin-bottom: 12px; }
+    h2 { font-size: 16px; }
+    button { padding-inline: 8px; }
+    .grid, .range-row { gap: 8px; }
+    .control { font-size: 13px; gap: 5px; }
+    .control small, .fields-bar .muted, .checksum-option .muted { display: none; }
+    .box { padding-inline: 7px; gap: 4px; height: 39px; }
+    .hex .box > span { font-size: 13px; }
+    .range-row { grid-template-columns: 1fr 1fr; }
+    .channel-info { display: flex; align-items: center; justify-content: space-between; grid-column: 1/-1; }
+    .point { grid-template-columns: 14px 1fr 1fr 24px; gap: 6px; }
+    .grid.decimal { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .result-bar { gap: 10px; margin-bottom: 12px; }
+    .formats { order: 2; width: 100%; }
+    .formats button { flex: 1; }
+    #copy { margin-left: auto; }
+    .wire { padding: 15px; }
+    .frame-info { gap: 6px 12px; }
+    .frame-info > span:last-child { margin-left: 0; }
+    #output { font-size: 16px; }
+    #edit-raw, #reset { font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="line">
+    <svg xmlns="http://www.w3.org/2000/svg" class="logo" aria-hidden="true" viewBox="0 0 128 128" fill="none">
+      <defs>
+        <linearGradient id="tile" x1="26" y1="4" x2="98" y2="126" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#3086ff"/>
+          <stop offset=".48" stop-color="#1053d2"/>
+          <stop offset="1" stop-color="#072886"/>
+        </linearGradient>
+        <linearGradient id="rim" x1="64" y1="3" x2="64" y2="126" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#9bd2ff" stop-opacity=".8"/>
+          <stop offset=".48" stop-color="#2d78e5" stop-opacity="0"/>
+          <stop offset="1" stop-color="#041e73" stop-opacity=".7"/>
+        </linearGradient>
+        <linearGradient id="signal" x1="14" y1="47" x2="86" y2="80" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#b0ffff"/>
+          <stop offset=".45" stop-color="#55f9ff"/>
+          <stop offset="1" stop-color="#1bd4ff"/>
+        </linearGradient>
+      </defs>
+      <rect x="3" y="3" width="122" height="122" rx="30" fill="url(#tile)" stroke="url(#rim)" stroke-width="2"/>
+      <g stroke-linecap="round" stroke-linejoin="round">
+        <path d="M22 56v16m84-16v16" stroke="url(#signal)" stroke-width="11"/>
+        <path d="M43 42v44m21-60v76m21-58v40" stroke="white" stroke-width="12"/>
+      </g>
+    </svg>
+    <strong class="brand">信号控制系统</strong>
+    <h1>报文生成器</h1>
+    <div class="end"></div>
+    <span class="offline muted"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M9 10l2 2 4-4"/></svg>本地离线</span>
+    <button id="open-import" class="outline"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="1.5"/><path d="M12 10v8m-3-3 3 3 3-3"/></svg>导入报文</button>
+  </div>
+</header>
+<main>
+  <nav id="templates" aria-label="指令模板"></nav>
+  <label id="picker">指令模板<select id="template-select"></select></label>
+  <article>
+    <section id="editor" class="panel" aria-labelledby="title">
+      <div class="heading line">
+        <h2 id="title"></h2>
+        <div class="end"></div>
+        <button id="edit-raw" title="保留当前报文，直接编辑功能码和参数字节">转为自定义</button>
+        <button id="reset" title="恢复当前模板的默认参数"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.6 9a9 9 0 1 1 1 8"/></svg>重置</button>
+      </div>
+      <div class="grid hex">
+        <label class="control"><span>设备地址<small>ADDR</small></span><span class="box"><span aria-hidden="true">0x</span><input id="address" aria-label="设备地址" spellcheck="false" autocomplete="off" placeholder="01" list="addresses"></span></label>
+        <label class="control"><span>功能码<small>FUNC</small></span><span class="box"><span aria-hidden="true">0x</span><input id="func" aria-label="功能码" spellcheck="false" autocomplete="off"></span></label>
+        <label class="control"><span>应答标志<small>ACK</small></span><span class="box"><span aria-hidden="true">0x</span><input id="ack" aria-label="应答标志" spellcheck="false" autocomplete="off" placeholder="00"></span></label>
+      </div>
+      <datalist id="addresses">
+        <option value="00">主控</option><option value="01">Signal01</option><option value="02">Signal02</option><option value="03">Signal03</option><option value="04">Signal04</option><option value="05">Signal05</option><option value="06">Signal06</option><option value="FF">广播</option>
+      </datalist>
+      <label class="line checksum-option"><input type="checkbox" id="omitChecksum" aria-label="取消校验位">取消校验位<span class="muted">省略帧尾 7F 前的校验和字节</span></label>
+      <div id="params"></div>
+      <div id="hint" class="muted"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg><span></span></div>
+      <p id="error" class="error" role="alert"></p>
+    </section>
+    <section class="panel" aria-labelledby="result-title">
+      <div class="result-bar line">
+        <h2 id="result-title">生成结果</h2><span id="total" class="muted"></span>
+        <div class="formats end" role="group" aria-label="报文格式">
+          <button data-format="spaced" aria-pressed="true">空格分隔</button>
+          <button data-format="compact" aria-pressed="false">连续</button>
+          <button data-format="prefix" aria-pressed="false">0x 前缀</button>
+        </div>
+        <button id="copy" class="primary" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg>复制报文</button>
+      </div>
+      <div class="wire">
+        <code id="output" aria-label="完整报文"></code>
+        <div id="info" class="frame-info">
+          <span>参数长度 <b id="param-size" class="length"></b> 字节</span>
+          <span>校验和 <b id="checksum" class="checksum"></b></span>
+          <span id="checksum-status"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>已自动计算</span>
+        </div>
+      </div>
+      <p id="message" role="status"></p>
+      <div id="structure">
+        <div class="fields-bar line"><h3>报文结构</h3><span class="muted end">悬停字段可定位对应字节</span></div>
+        <div id="fields"></div>
+      </div>
+    </section>
+  </article>
+</main>
+<dialog id="importer" aria-labelledby="import-title">
+  <h2 id="import-title">导入报文</h2>
+  <p class="muted">粘贴一条完整的十六进制报文，自动识别是否包含校验和。</p>
+  <textarea id="source" aria-label="原始报文" spellcheck="false" autofocus placeholder="7E 15 00 0B 00 00 E0 7F"></textarea>
+  <p id="import-error" role="alert" class="error"></p>
+  <div class="line"><button id="cancel">取消</button><button id="import" class="primary">导入并编辑</button></div>
+</dialog>
+<noscript>请启用 JavaScript 以在本地生成报文。</noscript>
+<script id="dr500-protocol">
+'use strict';
+// 本文件独立运行。字段顺序、长度限制和模板与 wails/protocol/protocol.go 对齐。
+const DR500 = (() => {
+  const maxParams = 248;
+  const bands = [[70, 1000], [1000, 2000], [2000, 4000], [4000, 8000]];
+  const templates = {
+    raw:       { label: '自定义报文', address: '01', func: '13' },
+    status:    { label: '功放状态查询', address: '01', func: '13', group: '设备管理' },
+    version:   { label: '版本查询', address: '00', func: '0B' },
+    heartbeat: { label: '心跳', address: '00', func: '0A', ack: 'FF' },
+    range:     { label: '频段设置', address: '01', func: '28', group: '普通信号与窄带' },
+    query:     { label: '频段查询', address: '01', func: '28' },
+    link:      { label: '链路控制', address: '01', func: '21' },
+    narrow:    { label: '窄带功放控制', address: 'FF', func: '2C' },
+    tone:      { label: '单音', address: '06', func: '31', group: '特殊信号' },
+    dual:      { label: '双音', address: '06', func: '32' },
+    gfsk:      { label: 'GFSK', address: '06', func: '33' },
+    comb:      { label: '梳状谱', address: '06', func: '28' },
+    level:     { label: '衰减设置', address: '06', func: '90' },
+    close:     { label: '关闭输出', address: '06', func: '0D' },
+  };
+  const hex = value => value.toString(16).toUpperCase().padStart(2, '0');
+  const uint16 = value => [value >> 8, value & 255];
+  const checksum = bytes => (-bytes.reduce((sum, byte) => sum + byte, 0)) & 255;
+
+  function check(valid, message, field) {
+    if (!valid) throw Object.assign(new Error(message), { field });
+  }
+
+  function byte(value, label, field) {
+    const text = String(value).trim();
+    check(/^(?:0x)?[a-f\d]{1,2}$/i.test(text), label + '请填写 00～FF 的十六进制值，例如 01', field);
+    return parseInt(text, 16);
+  }
+
+  function parseHex(value, limit = maxParams) {
+    const text = value.trim();
+    if (!text) return [];
+    const result = [];
+    for (const part of text.split(/\s*[,，]\s*|\s+/)) {
+      const digits = part.replace(/^0x/i, '');
+      check(/^[\da-f]+$/i.test(digits), '请填写十六进制字节，可用空格、逗号或换行分隔', 'raw');
+      check(digits.length % 2 === 0, '每个字节需要两位十六进制数，例如 01 0A', 'raw');
+      check(result.length + digits.length / 2 <= limit, `${limit === maxParams ? '参数' : '报文'}不能超过 ${limit} 字节`, 'raw');
+      for (let i = 0; i < digits.length; i += 2) result.push(parseInt(digits.slice(i, i + 2), 16));
+    }
+    return result;
+  }
+
+  function encode(address, func, ack, params, omitChecksum = false) {
+    check(params.length <= maxParams, '参数不能超过 248 字节');
+    const body = [0x15, address, func, ack, params.length, ...params];
+    check(body.every(b => Number.isInteger(b) && b >= 0 && b <= 255), '报文字节超出范围');
+    if (!omitChecksum) body.push(checksum(body));
+    return [0x7E, ...body, 0x7F];
+  }
+
+  function decode(text) {
+    const bytes = parseHex(text, maxParams + 8);
+    check(bytes.length >= 7, '请粘贴完整报文，至少需要 7 字节');
+    check(bytes[0] === 0x7E && bytes[1] === 0x15 && bytes.at(-1) === 0x7F, '报文应以 7E 15 开头，以 7F 结尾');
+    const paramEnd = 6 + bytes[5];
+    const omitChecksum = bytes.length === paramEnd + 1;
+    if (!omitChecksum) {
+      check(bytes.length === paramEnd + 2, '参数长度不匹配，请检查是否只粘贴了一条完整报文');
+      const expected = checksum(bytes.slice(1, paramEnd));
+      check(bytes[paramEnd] === expected, `校验和错误，收到 ${hex(bytes[paramEnd])}，应为 ${hex(expected)}`);
+    }
+    return { address: hex(bytes[2]), func: hex(bytes[3]), ack: hex(bytes[4]), raw: format(bytes.slice(6, paramEnd)), omitChecksum };
+  }
+
+  function integer(data, key, label, min, max) {
+    const text = String(data[key]).trim();
+    const value = Number(text);
+    check(/^\d+$/.test(text) && value >= min && value <= max, `${label}请填写 ${min}～${max} 之间的整数`, key);
+    return value;
+  }
+
+  function channelParams(kind, address, data) {
+    const narrow = kind === 'narrow';
+    const broadcast = address === 0xFF || narrow;
+    check(broadcast || (address >= 1 && address <= 4), '此模板的地址为 01～04 或 FF，其他地址请用自定义报文', 'address');
+    const channels = broadcast ? [1, 2, 3, 4].filter(i => (!narrow || i <= 2) && data['use' + i]) : [address];
+    check(channels.length, '请至少选择一个通道');
+    const params = narrow ? [1, channels.length] : [kind === 'range' ? 1 : 2];
+    for (const i of channels) {
+      params.push(i);
+      if (kind === 'range') {
+        const [low, high] = bands[i - 1];
+        const start = integer(data, 'start' + i, `Signal0${i} 起始频率（MHz）`, low, high);
+        const stop = integer(data, 'stop' + i, `Signal0${i} 截止频率（MHz）`, low, high);
+        check(stop - start >= 20, `Signal0${i} 截止频率需比起始频率至少高 20 MHz`, 'stop' + i);
+        params.push(...uint16(start), ...uint16(stop));
+      } else {
+        params.push(integer(data, 'switch' + i, '开关', 0, 1));
+      }
+    }
+    return params;
+  }
+
+  function frequency(data, key, address) {
+    // Signal05 在下发前减去 5000 MHz。其余地址直接编码频率。
+    if (address === 5) return integer(data, key, 'Signal05 实际频率（MHz）', 6000, 8000) - 5000;
+    if (address === 6) return integer(data, key, 'Signal06 频率（MHz）', bands[0][0], 5999);
+    return integer(data, key, '频率（MHz）', 0, 65535);
+  }
+
+  function combParams(data, address, duration) {
+    const count = integer(data, 'count', '频点数量', 1, 5);
+    const params = [1, duration, count];
+    const edges = [];
+    const band = mhz => [1000, 2000, 4000, 6000].findIndex(upper => mhz < upper);
+    for (let i = 1; i <= count; i++) {
+      const center = frequency(data, 'point' + i, address);
+      const width = integer(data, 'width' + i, '带宽档位', 0, 255);
+      check([1, 2, 8, 16].includes(width), '请选择有效的单侧带宽', 'width' + i);
+      if (count > 1) {
+        check(width < 8, '单侧带宽为 20 或 40 MHz 时只能设置一个频点', 'width' + i);
+        check(address !== 6 || !edges.length || band(center) === band(edges[0].center), 'Signal06 多个频点须在同一个功放频段', 'point' + i);
+        const low = center - 2.5 * width, high = center + 2.5 * width;
+        const overlap = edges.findIndex(edge => Math.max(low, edge.low) < Math.min(high, edge.high));
+        check(overlap < 0, `第 ${overlap + 1}、${i} 个频点的范围重叠`, 'point' + i);
+        edges.push({ center, low, high });
+      }
+      params.push(...uint16(center), width);
+    }
+    if (count > 1) {
+      const span = Math.max(...edges.map(e => e.high)) - Math.min(...edges.map(e => e.low));
+      check(span <= 40, `多点梳状谱总跨度不能超过 40 MHz，当前为 ${span} MHz`);
+    }
+    return params;
+  }
+
+  function payload(kind, address, data) {
+    switch (kind) {
+      case 'raw': return parseHex(data.raw);
+      case 'heartbeat': case 'version': case 'status': return [];
+      case 'close': return [1, 0];
+      case 'query':
+        check(address >= 1 && address <= 4, '频段查询地址请填写 01～04', 'address');
+        return [0, address, 0, 0, 0, 0];
+      case 'link': case 'range': case 'narrow': return channelParams(kind, address, data);
+      case 'level': {
+        const db = String(data.db).trim();
+        check(/^\d+(?:\.\d{1,3})?$/.test(db) && Number(db) >= 10 && Number(db) <= 40, '手动衰减值为 10～40 dB，最多三位小数', 'db');
+        return [0, 0, ...uint16(Math.round(Number(db) * 1000))];
+      }
+      case 'tone': case 'dual': case 'gfsk': case 'comb': {
+        const duration = integer(data, 'duration', '报文倒计时（秒）', 0, 255);
+        if (kind === 'comb') return combParams(data, address, duration);
+        const params = [duration, ...uint16(frequency(data, 'center', address))];
+        if (kind !== 'gfsk') params.push(...uint16(kind === 'dual' ? integer(data, 'offset', '频偏（kHz）', 0, 20000) : 0));
+        return params;
+      }
+      default: throw new Error('请选择指令模板');
+    }
+  }
+
+  function generate(kind, data) {
+    const address = byte(data.address, '设备地址', 'address');
+    const func = byte(kind === 'raw' ? data.func : templates[kind].func, '功能码', 'func');
+    const ack = byte(data.ack, '应答标志', 'ack');
+    return encode(address, func, ack, payload(kind, address, data), data.omitChecksum);
+  }
+
+  function format(bytes, style = 'spaced') {
+    if (style === 'prefix') return bytes.map(b => '0x' + hex(b)).join(', ');
+    return bytes.map(hex).join(style === 'compact' ? '' : ' ');
+  }
+
+  return { templates, bands, hex, byte, encode, decode, generate, format };
+})();
+</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const { templates, bands, hex, byte, decode, generate, format } = DR500;
+const drafts = new Map();
+let kind, bytes, style = 'spaced';
+
+function buildMenu() {
+  let group = $('template-select');
+  for (const [key, item] of Object.entries(templates)) {
+    if (item.group) {
+      const heading = document.createElement('h3');
+      heading.className = 'group';
+      heading.textContent = item.group;
+      $('templates').append(heading);
+      group = document.createElement('optgroup');
+      group.label = item.group;
+      $('template-select').append(group);
+    }
+    const button = document.createElement('button');
+    button.dataset.kind = key;
+    if (key === 'raw') {
+      button.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-5 6 5 6m10-12 5 6-5 6m-3-14-4 16"/></svg>';
+    }
+    button.append(item.label);
+    if (key !== 'raw') {
+      const code = document.createElement('small');
+      code.textContent = '0x' + item.func;
+      button.append(code);
+    }
+    button.addEventListener('click', () => choose(key));
+    $('templates').append(button);
+    group.append(new Option(item.label + (key === 'raw' ? '' : '  ·  0x' + item.func), key));
+  }
+  $('template-select').addEventListener('change', event => choose(event.target.value));
+}
+
+function numberField(id, label, unit, value) {
+  return `<label class="control">${label}<span class="box"><input id="${id}" aria-label="${label}" inputmode="${id === 'db' ? 'decimal' : 'numeric'}" autocomplete="off" value="${value}"><span>${unit}</span></span></label>`;
+}
+
+function channelFields() {
+  const narrow = kind === 'narrow';
+  return [750, 1500, 2400, 5600].slice(0, narrow ? 2 : 4).map((start, index) => {
+    const i = index + 1, name = narrow ? 'PA' + i : 'Signal0' + i;
+    const label = `<label class="channel"><input type="checkbox" id="use${i}" ${i <= 2 ? 'checked' : ''}>${name}</label>`;
+    if (kind === 'range') {
+      return `<div class="range-row" data-channel="${i}">
+        <div class="channel-info">${label}<span class="muted">${bands[index].join('–')} MHz</span></div>
+        ${numberField('start' + i, '起始频率', 'MHz', start)}${numberField('stop' + i, '截止频率', 'MHz', start + 50)}
+      </div>`;
+    }
+    return `<div class="switch-row" data-channel="${i}">${label}
+      <select id="switch${i}" aria-label="${name} 开关"><option value="1">开启</option><option value="0">关闭</option></select>
+    </div>`;
+  }).join('');
+}
+
+function addPoint() {
+  const list = $('points');
+  const i = list.children.length + 1;
+  if (i > 5) return;
+  const row = document.createElement('div');
+  row.className = 'point';
+  row.innerHTML = `<span>${i}</span>${numberField('point' + i, '中心频率', 'MHz', 1500 + (i - 1) * 8)}
+    <label class="control">单侧带宽<select id="width${i}"><option value="1">2.5 MHz</option><option value="2">5 MHz</option><option value="8">20 MHz</option><option value="16">40 MHz</option></select></label>
+    <button aria-label="删除频点" title="删除频点">×</button>`;
+  row.querySelector('button').addEventListener('click', () => {
+    row.remove();
+    for (const [index, point] of Array.from(list.children).entries()) {
+      point.firstElementChild.textContent = index + 1;
+      point.querySelector('input').id = 'point' + (index + 1);
+      point.querySelector('select').id = 'width' + (index + 1);
+    }
+    update();
+  });
+  list.append(row);
+}
+
+function renderParams(count) {
+  const duration = numberField('duration', '报文倒计时', '秒', 0);
+  const center = numberField('center', '中心频率', 'MHz', 1500);
+  const offset = numberField('offset', '频偏', 'kHz', 1000);
+  const grid = content => `<div class="grid decimal">${content}</div>`;
+  const panel = $('params');
+  switch (kind) {
+    case 'raw':
+      panel.innerHTML = '<label class="control"><span>参数数据<small>HEX</small></span><textarea id="raw" autocomplete="off" spellcheck="false" placeholder="例如 01 01 02 EE 03 20，无参数时留空"></textarea></label>';
+      break;
+    case 'range': case 'link': case 'narrow': panel.innerHTML = channelFields(); break;
+    case 'tone': case 'dual': case 'gfsk': panel.innerHTML = grid(center + (kind === 'dual' ? offset : '') + duration); break;
+    case 'comb':
+      panel.innerHTML = grid(duration) + '<div class="points" id="points"></div><button class="outline" id="add-point">＋ 添加频点</button>';
+      for (let i = 0; i < count; i++) addPoint();
+      $('add-point').addEventListener('click', () => {
+        const last = $('points').lastElementChild.querySelector('input');
+        addPoint();
+        const next = $('points').lastElementChild.querySelector('input');
+        if (/^\d+$/.test(last.value)) next.value = Number(last.value) + 8;
+        update();
+        next.select();
+      });
+      break;
+    case 'level': panel.innerHTML = grid(numberField('db', '衰减值', 'dB', 20)); break;
+    default: panel.replaceChildren();
+  }
+}
+
+function values() {
+  const data = {};
+  for (const el of $('editor').querySelectorAll('input, textarea, select')) {
+    data[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  if (kind === 'comb') data.count = $('points').children.length;
+  return data;
+}
+
+function choose(next, preset) {
+  if (kind) drafts.set(kind, values());
+  kind = next;
+  const spec = templates[kind];
+  const data = preset ?? drafts.get(kind) ?? {};
+  $('template-select').value = kind;
+  for (const button of $('templates').querySelectorAll('button')) {
+    button.setAttribute('aria-current', String(button.dataset.kind === kind));
+  }
+  $('title').textContent = spec.label;
+  $('address').value = spec.address;
+  $('func').value = spec.func;
+  $('func').readOnly = kind !== 'raw';
+  $('ack').value = spec.ack ?? '00';
+  $('omitChecksum').checked = false;
+  $('edit-raw').hidden = kind === 'raw';
+  renderParams(data.count ?? 1);
+  for (const [id, value] of Object.entries(data)) {
+    if (id === 'count') continue;
+    const el = $(id);
+    if (el.type === 'checkbox') el.checked = value;
+    else el.value = value;
+  }
+  update();
+}
+
+function hint(address) {
+  switch (kind) {
+    case 'raw': return '地址、功能码和应答标志均为十六进制。参数最多 248 字节，支持连续输入或用空格、逗号分隔。';
+    case 'heartbeat': return '心跳请求默认使用地址 00、应答标志 FF，无参数。';
+    case 'version': return '主控地址默认为 00，版本查询无需参数。';
+    case 'status': return '填写要查询的设备地址，例如 01。常用功放地址为 01～04。';
+    case 'query': return '使用地址 01～04 查询单路频段，参数中的通道地址自动同步。';
+    case 'range': return '单路地址为 01～04，填 FF 可选择多路。每路带宽至少 20 MHz。';
+    case 'link': return '单路地址为 01～04，填 FF 可同时设置多路链路的开关。';
+    case 'narrow': return '窄带功放通常使用广播地址 FF。勾选需要控制的通道。';
+    case 'close': return '特殊信号源常用地址为 05、06，关闭参数固定为 01 00。';
+    case 'level': return '手动衰减范围为 10～40 dB，最多三位小数。报文按 0.001 dB 为单位编码。';
+    default: {
+      const freq = address === 5 ? 'Signal05 填实际频率 6000～8000 MHz，组帧时自动减去 5000 MHz。'
+        : address === 6 ? `Signal06 频率范围为 ${bands[0][0]}～5999 MHz。` : '当前地址按输入频率直接编码。';
+      return freq + (kind === 'comb' ? '最多 5 个频点，多点不能重叠，总跨度不超过 40 MHz。' : '报文倒计时为 0～255 秒。');
+    }
+  }
+}
+
+function updateControls(data) {
+  let address;
+  try { address = byte(data.address); } catch { /* 具体提示由 generate 统一显示。 */ }
+  for (const row of $('params').querySelectorAll('[data-channel]')) {
+    const i = Number(row.dataset.channel);
+    const batch = kind === 'narrow' || address === 255;
+    row.hidden = !batch && i !== address;
+    const check = $('use' + i);
+    check.hidden = check.disabled = !batch;
+    for (const input of row.querySelectorAll('input:not([type=checkbox]), select')) {
+      input.disabled = batch && !check.checked;
+    }
+  }
+  if (kind === 'comb') {
+    $('add-point').disabled = data.count === 5;
+    for (const button of $('points').querySelectorAll('button')) button.disabled = data.count === 1;
+  }
+  $('hint').lastElementChild.textContent = hint(address);
+}
+
+function renderFrame() {
+  $('copy').disabled = $('edit-raw').disabled = !bytes;
+  $('info').hidden = $('structure').hidden = !bytes;
+  $('fields').replaceChildren();
+  $('output').replaceChildren();
+  $('total').textContent = bytes ? `${bytes.length} 字节` : '';
+  if (!bytes) {
+    $('output').textContent = '请先修正上方参数';
+    return;
+  }
+  const paramEnd = 6 + bytes[5];
+  const checksumBytes = bytes.slice(paramEnd, -1);
+  $('param-size').textContent = bytes[5];
+  $('checksum').textContent = checksumBytes.length ? '0x' + hex(checksumBytes[0]) : '已省略';
+  $('checksum-status').hidden = !checksumBytes.length;
+  const names = ['帧头', '固定字', '设备地址', '功能码', '应答标志', '参数长度', '参数数据', '校验和', '帧尾'];
+  const classes = ['', '', 'address', 'function', '', 'length', '', 'checksum', ''];
+  const parts = [...bytes.slice(0, 6).map(b => [b]), bytes.slice(6, paramEnd), checksumBytes, [bytes.at(-1)]];
+  const separator = { spaced: ' ', compact: '', prefix: ', ' }[style];
+  parts.forEach((part, index) => {
+    const span = document.createElement('span');
+    span.className = classes[index];
+    span.textContent = format(part, style);
+    if (part.length) {
+      if (index) $('output').append(separator);
+      $('output').append(span);
+    }
+    const field = document.createElement('div');
+    field.className = 'field';
+    const label = document.createElement('span');
+    label.textContent = names[index];
+    const value = document.createElement('code');
+    value.className = span.className;
+    value.textContent = format(part) || '—';
+    field.append(label, value);
+    field.addEventListener('mouseenter', () => span.classList.add('active'));
+    field.addEventListener('mouseleave', () => span.classList.remove('active'));
+    $('fields').append(field);
+  });
+}
+
+function update() {
+  $('message').textContent = $('error').textContent = '';
+  for (const el of $('editor').querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid');
+  const data = values();
+  updateControls(data);
+  try {
+    bytes = generate(kind, data);
+  } catch (error) {
+    bytes = null;
+    $('error').textContent = error.message;
+    if (error.field) $(error.field).setAttribute('aria-invalid', 'true');
+  }
+  renderFrame();
+}
+
+$('editor').addEventListener('input', update);
+$('editor').addEventListener('change', ({ target }) => {
+  if (target.closest('.hex') && !target.hasAttribute('aria-invalid')) {
+    try { target.value = hex(byte(target.value)); } catch { return; }
+    update();
+  }
+});
+$('reset').addEventListener('click', () => choose(kind, {}));
+$('edit-raw').addEventListener('click', () => {
+  if (bytes) choose('raw', decode(format(bytes)));
+});
+for (const button of document.querySelectorAll('[data-format]')) {
+  button.addEventListener('click', () => {
+    style = button.dataset.format;
+    for (const option of button.parentNode.children) option.setAttribute('aria-pressed', String(button === option));
+    $('message').textContent = '';
+    renderFrame();
+  });
+}
+
+$('open-import').addEventListener('click', () => {
+  $('source').value = $('import-error').textContent = '';
+  $('importer').showModal();
+});
+$('cancel').addEventListener('click', () => $('importer').close());
+$('source').addEventListener('input', () => { $('import-error').textContent = ''; });
+$('import').addEventListener('click', () => {
+  try {
+    const data = decode($('source').value);
+    $('importer').close();
+    choose('raw', data);
+    $('address').select();
+  } catch (error) {
+    $('import-error').textContent = error.message;
+  }
+});
+
+$('copy').addEventListener('click', async () => {
+  if (!bytes) return;
+  const text = $('output').textContent;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    copied = true;
+  } catch {
+    // 一些浏览器不给本地文件剪贴板权限，保留选中内容供手动复制。
+    if ($('output').textContent !== text) return;
+    const selection = getSelection();
+    selection.selectAllChildren($('output'));
+    try { copied = document.execCommand('copy'); } catch { /* 保留选区。 */ }
+    if (copied) selection.removeAllRanges();
+  }
+  if ($('output').textContent !== text) return;
+  $('message').className = copied ? '' : 'error';
+  $('message').textContent = copied ? '已复制完整报文' : '已选中报文，请按 Ctrl+C 或 ⌘C 复制';
+});
+buildMenu();
+choose('range');
+</script>
+</body>
+</html>

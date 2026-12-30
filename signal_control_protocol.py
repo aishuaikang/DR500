@@ -43,6 +43,7 @@ FUNCTION_TEXT = {
     0x90: "衰减设置",
 }
 
+MIN_FREQUENCY_MHZ = 70
 MIN_NOISE_BANDWIDTH_MHZ = 50
 MAX_COMB_POINTS = 5
 MAX_COMB_SPAN_MHZ = 40
@@ -50,7 +51,7 @@ MAX_COMB_SPAN_MHZ = 40
 COMB_SPAN_STEP_MHZ = 5
 
 LEGACY_BANDS = {
-    1: (300, 999, "300–999 MHz"),
+    1: (MIN_FREQUENCY_MHZ, 1000, f"{MIN_FREQUENCY_MHZ}–1000 MHz"),
     2: (1000, 1999, "1–2 GHz"),
     3: (2000, 3999, "2–4 GHz"),
     4: (4000, 8000, "4–8 GHz"),
@@ -351,7 +352,7 @@ def narrowband_payload(entries: Sequence[tuple[int, bool]]) -> bytes:
 
 def signal6_pa_for_frequency(frequency_mhz: int) -> int:
     frequency_mhz = int(frequency_mhz)
-    if 300 <= frequency_mhz < 1000:
+    if MIN_FREQUENCY_MHZ <= frequency_mhz < 1000:
         return 1
     if 1000 <= frequency_mhz < 2000:
         return 2
@@ -359,7 +360,7 @@ def signal6_pa_for_frequency(frequency_mhz: int) -> int:
         return 3
     if 4000 <= frequency_mhz < 6000:
         return 4
-    raise ProtocolError("Signal06频率必须满足300～5999MHz")
+    raise ProtocolError(f"Signal06频率必须满足{MIN_FREQUENCY_MHZ}～5999MHz")
 
 
 def validate_external_frequencies(source: int, frequencies_mhz: Sequence[int]) -> None:
@@ -406,7 +407,9 @@ def choose_external_source(frequencies_mhz: Sequence[int], preferred: int = 0) -
         raise ProtocolError("信号源选择无效")
     if all(6000 <= value <= 8000 for value in frequencies):
         return 5
-    if all(300 <= value < 6000 for value in frequencies):
+    if any(value < MIN_FREQUENCY_MHZ or value > 8000 for value in frequencies):
+        raise ProtocolError(f"频点必须在{MIN_FREQUENCY_MHZ}～8000MHz内")
+    if all(value < 6000 for value in frequencies):
         validate_external_frequencies(6, frequencies)
         return 6
     raise ProtocolError("自动选择时频点不能跨越Signal05/Signal06的6000MHz边界")

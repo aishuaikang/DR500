@@ -99,7 +99,7 @@ func TestNoiseBandwidthRange(t *testing.T) {
 		t.Fatalf("噪声最小带宽应为20MHz，实际%d", MinNoiseBandwidthMHz)
 	}
 	for _, bounds := range []struct{ address, lowMHz, highMHz int }{
-		{1, 300, 1000}, {2, 1000, 2000}, {3, 2000, 4000}, {4, 4000, 8000},
+		{1, 70, 1000}, {2, 1000, 2000}, {3, 2000, 4000}, {4, 4000, 8000},
 	} {
 		address, lowMHz, highMHz := bounds.address, bounds.lowMHz, bounds.highMHz
 		band := LegacyBands[address]
@@ -216,7 +216,7 @@ func TestSignal06StartupPresets(t *testing.T) {
 	for _, tc := range []struct {
 		lowMHz, highMHz, pa, toneDB, combDB, combNoteW int
 	}{
-		{300, 999, 1, 20, 5, 110},
+		{70, 999, 1, 20, 5, 110},
 		{1000, 1999, 2, 20, 10, 0},
 		{2000, 3999, 3, 20, 10, 0},
 		{4000, 5999, 4, 5, 1, 0},
@@ -250,11 +250,11 @@ func TestSignal06StartupPresets(t *testing.T) {
 }
 
 func TestExternalRoutingAndCommandValues(t *testing.T) {
-	if source, err := ChooseExternalSource([]int{300}, 0); err != nil || source != 6 {
-		t.Fatalf("300 MHz should route to Signal06, got source %d and error %v", source, err)
+	if source, err := ChooseExternalSource([]int{70}, 0); err != nil || source != 6 {
+		t.Fatalf("70 MHz should route to Signal06, got source %d and error %v", source, err)
 	}
-	if _, err := ChooseExternalSource([]int{299}, 0); err == nil {
-		t.Fatal("Signal06 accepted a frequency below 300 MHz")
+	if _, err := ChooseExternalSource([]int{69}, 0); err == nil {
+		t.Fatal("Signal06 accepted a frequency below 70 MHz")
 	}
 	source, err := ChooseExternalSource([]int{6000, 8000}, 0)
 	if err != nil || source != 5 {
@@ -293,7 +293,7 @@ func TestLegacyNoiseFrequencyBoundaries(t *testing.T) {
 		address, lowMHz, highMHz int
 		upperPayload             string
 	}{
-		{1, 300, 1000, "01 01 03 D4 03 E8"},
+		{1, 70, 1000, "01 01 03 D4 03 E8"},
 		{2, 1000, 2000, "01 02 07 BC 07 D0"},
 		{3, 2000, 4000, "01 03 0F 8C 0F A0"},
 		{4, 4000, 8000, "01 04 1F 2C 1F 40"},

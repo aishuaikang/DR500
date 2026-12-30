@@ -1,3 +1,5 @@
+//go:build !server
+
 package main
 
 import (
@@ -14,9 +16,6 @@ import (
 //go:embed all:frontend
 var frontendAssets embed.FS
 
-//go:embed build/appicon.png
-var appIcon []byte
-
 func main() {
 	assets, err := fs.Sub(frontendAssets, "frontend")
 	if err != nil {
@@ -32,7 +31,7 @@ func main() {
 	interfaces := newInterfaceService(controller, configDir)
 	windows := &WindowService{controller: controller}
 	app := application.New(application.Options{
-		Name: "DR500 功放与信号源控制上位机",
+		Name: "信号控制系统",
 		Icon: appIcon,
 		Services: []application.Service{
 			application.NewService(controller), application.NewService(windows), application.NewService(interfaces),
@@ -56,7 +55,7 @@ func main() {
 	controller.setSavePath(func() (string, error) {
 		dialog := app.Dialog.SaveFile().
 			SetMessage("保存通信日志").
-			SetFilename("DR500_log_"+time.Now().Format("20060102_150405")+".txt").
+			SetFilename("signal_log_"+time.Now().Format("20060102_150405")+".txt").
 			AddFilter("文本文件", "*.txt")
 		window := app.Window.Current()
 		if window == nil {

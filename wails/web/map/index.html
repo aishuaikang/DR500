@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>定位地图 · 信号控制系统</title>
+    <link rel="icon" href="/assets/signal.svg" />
+    <link rel="stylesheet" href="/map/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="/map/map.css" />
+    <script defer src="/map/leaflet/leaflet.js"></script>
+    <script type="module" src="/map/map.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="/assets/signal.svg" alt="" width="32" height="32" />信号控制系统</div>
+      <nav aria-label="主导航">
+        <a id="map-link" href="#map" aria-current="page"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>定位地图</a>
+        <a id="operation-link" href="#operation" aria-controls="dock" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 6h6m5 0h5M4 12h2m5 0h9M4 18h10m5 0h1"/><circle cx="12.5" cy="6" r="2.5"/><circle cx="8.5" cy="12" r="2.5"/><circle cx="16.5" cy="18" r="2.5"/></svg>操作台<span id="activity" hidden></span></a>
+        <a href="/maintenance.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4M5 10h3l2-4 3 8 2-4h4"/></svg>运维台</a>
+      </nav>
+      <div class="connection" id="connection">正在连接</div>
+    </header>
+    <main>
+      <div id="map" aria-label="板卡定位地图"></div>
+      <section id="panel" class="float" aria-labelledby="panel-label">
+        <div class="heading">
+          <svg viewBox="0 0 24 24"><path d="M4 4a15 15 0 0 0 16 16L4 4Zm10 6 4-4M8 17l-3 4h11l-2-2M14 2a8 8 0 0 1 8 8M14 6a4 4 0 0 1 4 4"/></svg>
+          <h1 id="panel-label">板卡定位</h1>
+          <span id="status" role="status">连接中</span>
+          <button id="collapse" type="button" aria-expanded="true" aria-controls="details" aria-label="收起定位详情"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+        </div>
+        <div id="details">
+          <div class="warning" id="warning" hidden>
+            <svg viewBox="0 0 24 24"><path d="M10.3 4a2 2 0 0 1 3.4 0L22 18a2 2 0 0 1-1.7 3H3.7A2 2 0 0 1 2 18L10.3 4Z"/><path d="M12 9v5m0 3h.01"/></svg>
+            <div><strong id="reason"></strong><p id="advice"></p></div>
+          </div>
+          <dl class="coords">
+            <div><dt>经度</dt><dd id="longitude">—</dd></div>
+            <div><dt>纬度</dt><dd id="latitude">—</dd></div>
+          </dl>
+          <dl class="metrics">
+            <div><dt>定位卫星</dt><dd id="satellites">—</dd></div>
+            <div><dt>海拔 (m)</dt><dd id="altitude">—</dd></div>
+            <div><dt title="水平精度因子">HDOP</dt><dd id="hdop">—</dd></div>
+          </dl>
+          <footer><span>GNSS · WGS-84</span><span id="received">等待数据</span></footer>
+        </div>
+      </section>
+      <div class="layers">
+        <button id="layer-toggle" type="button" class="float" aria-expanded="false" aria-controls="layer-picker">
+          <svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>
+          <span id="layer-name">高德卫星图</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="float" id="layer-picker" hidden>
+          <div id="layers" role="group" aria-label="底图"></div>
+          <div class="network" role="group" aria-label="瓦片网络">
+            <span>取图网络</span>
+            <button type="button" data-network="client">浏览器</button>
+            <button type="button" data-network="device">板卡</button>
+          </div>
+        </div>
+      </div>
+      <div class="tools">
+        <button class="float" type="button" id="locate" aria-label="回到设备位置" title="等待定位" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></button>
+        <div class="zoom float">
+          <button type="button" id="zoom-in" aria-label="放大" title="放大"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+          <button type="button" id="zoom-out" aria-label="缩小" title="缩小"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        </div>
+      </div>
+      <div id="notice" role="status" hidden>底图加载失败，请检查取图网络 <button id="retry" type="button">重试</button></div>
+      <aside id="dock" aria-label="操作台" hidden>
+        <div class="dock-tools">
+          <button type="button" id="expand" title="放大操作台" aria-label="放大操作台" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+            <svg viewBox="0 0 24 24"><path d="M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6"/></svg>
+          </button>
+          <button type="button" id="fold" title="收起操作台，保留当前配置" aria-label="收起操作台"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <div id="dock-message"><strong>操作台</strong><span id="dock-hint">正在连接板卡…</span><button id="dock-retry" type="button" hidden>重新加载</button></div>
+        <iframe id="console" title="信号控制系统 操作台" hidden></iframe>
+      </aside>
+    </main>
+  </body>
+</html>

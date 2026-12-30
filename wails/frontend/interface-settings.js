@@ -1,5 +1,5 @@
 import * as api from "./api.js";
-import { connectionFormValues, connectionSettings, connectionSettingsError, interfaceOutputState, mqttPasswordHint, transportView } from "./interface-view.js";
+import { connectionFormValues, connectionSettings, connectionSettingsError, deviceHeaderLabel, interfaceOutputState, mqttPasswordHint, transportView } from "./interface-view.js";
 
 const element = (id) => document.getElementById(id);
 const fields = [
@@ -122,7 +122,7 @@ function render(state) {
   if (state.instanceId === current?.instanceId && Number(state.seq) < Number(current.seq)) return;
   current = state;
   if (!dirty && state.settings) fillForm(state.settings);
-  element("settings-device-id").textContent = state.settings?.deviceId || "接口服务";
+  element("settings-device-id").textContent = deviceHeaderLabel(state.settings?.deviceId);
   for (const name of ["tcp", "mqtt"]) {
     const status = state[name] || {};
     const view = transportView(status);

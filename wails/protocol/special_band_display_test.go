@@ -8,7 +8,7 @@ import (
 
 func TestSpecialBandDisplayEdgesPreserveAcceptedMetadata(t *testing.T) {
 	for index, expected := range [][3]int{
-		{300, 999, 1000}, {1000, 1999, 2000}, {2000, 3999, 4000},
+		{70, 999, 1000}, {1000, 1999, 2000}, {2000, 3999, 4000},
 		{4000, 5999, 6000}, {6000, 8000, 8000},
 	} {
 		band := SpecialBands()[index]
@@ -30,7 +30,7 @@ func TestSpecialBandDisplayEdgesPreserveAcceptedMetadata(t *testing.T) {
 
 func TestSpecialBandDisplayEdgesKeepUniqueHardwareRouting(t *testing.T) {
 	for _, test := range [][2]int{
-		{999, 1}, {1000, 2}, {1999, 2}, {2000, 3},
+		{70, 1}, {299, 1}, {999, 1}, {1000, 2}, {1999, 2}, {2000, 3},
 		{3999, 3}, {4000, 4}, {5999, 4},
 	} {
 		pa, _, err := Signal6RouteForFrequency(test[0])

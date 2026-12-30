@@ -105,6 +105,7 @@ type Snapshot struct {
 	OutputLocked      bool                  `json:"outputLocked"`
 	Connection        ConnectionState       `json:"connection"`
 	Legacy            []LegacyState         `json:"legacy"`
+	Attenuation       [6]AttenuationState   `json:"attenuation"`
 	Narrow            []NarrowState         `json:"narrow"`
 	PowerAmplifiers   []PowerAmplifierState `json:"powerAmplifiers"`
 	SignalPowers      []SignalPowerState    `json:"signalPowers"`
@@ -194,6 +195,9 @@ type Controller struct {
 	narrowTimer            *time.Timer
 	narrowStopRequested    bool
 	pendingFrequency       map[int]pendingFrequency
+	attDeadlines           [4]time.Time
+	signal05History        map[string]float64
+	signal05HistoryPath    string
 	pendingLegacyEnables   []pendingLegacyEnable
 	pendingSpecialStarts   []pendingSpecialStart
 	pendingStops           map[int]pendingStop
@@ -253,6 +257,9 @@ func (c *Controller) GetState() Snapshot {
 
 func (c *Controller) snapshotLocked() Snapshot {
 	snapshot := c.state
+	if value, ok := c.signal05History[signal05Endpoint(snapshot.Connection)]; ok {
+		snapshot.Attenuation[4].LastSentDB = &value
+	}
 	snapshot.OutputLocked = c.hasOutputLocked()
 	snapshot.Legacy = slices.Clone(c.state.Legacy)
 	snapshot.Narrow = slices.Clone(c.state.Narrow)

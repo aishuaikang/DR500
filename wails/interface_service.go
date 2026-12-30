@@ -72,6 +72,7 @@ type InterfaceService struct {
 
 func newInterfaceService(controller *Controller, dir string) *InterfaceService {
 	ctx, cancel := context.WithCancel(context.Background())
+	controller.loadSignal05History(filepath.Join(dir, "signal05-attenuation.json"))
 	settings, configErr := loadInterfaceSettings(filepath.Join(dir, "interfaces.json"))
 	service := &InterfaceService{
 		controller: controller, engine: NewOutputEngine(controller), dir: dir,

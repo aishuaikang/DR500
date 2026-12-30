@@ -31,6 +31,13 @@ func (c *Controller) checkReplyTimeouts(session *connectionSession, now time.Tim
 		c.narrowDuration = 0
 		report("窄带控制应答超时")
 	}
+	for i, deadline := range c.attDeadlines {
+		if !deadline.IsZero() && !now.Before(deadline) {
+			c.attDeadlines[i] = time.Time{}
+			c.state.Attenuation[i] = AttenuationState{Phase: "error", Error: "应答超时，请重新读取"}
+			report(fmt.Sprintf("Signal%02d 功放 ATT 应答超时", i+1))
+		}
+	}
 	for address, p := range c.pendingFrequency {
 		if now.Before(p.deadline) {
 			continue

@@ -1,0 +1,193 @@
+/* The desktop view runs in a same-origin frame. These styles apply only to
+   the map panel, sized by the actual frame width, including its expanded view. */
+:root {
+  --gutter: 18px;
+  --stack-gap: 14px;
+  --panel-gap: 14px;
+  --rule: #dfe6ef;
+  --wa-color-text-normal: #1b304a;
+  --wa-color-text-quiet: #61748c;
+  --wa-form-control-border-color: #c6d4e4;
+  --wa-border-radius-m: 7px;
+}
+.app-shell { background: #fff; }
+.app-header {
+  height: 54px; padding: 0 88px 0 var(--gutter); flex-wrap: nowrap; gap: 3px;
+  background: #fff; border-color: var(--rule); box-shadow: none;
+}
+.brand, #open-maintenance { display: none; }
+.app-header h1 { color: #152a43; font-size: 17px; }
+#connection-toggle { padding-inline: 6px; gap: 6px; font-size: 13px; }
+#device-address { font-size: 12px; }
+#connect-button { margin-left: 0; }
+#connect-button::part(button) { color: #104ec3; background: #eaf2ff; border: 1px solid #d3e4fb; font-weight: 600; }
+#connect-button:hover::part(button) { background: #dbeaff; }
+#open-logs { margin-left: 2px; padding-left: 0; border-left: 0; }
+#open-logs::part(button), #open-interface-settings::part(button) { padding-inline: 7px; color: #465a73; }
+#open-logs wa-icon, #open-interface-settings wa-icon { font-size: 17px; }
+.connection-panel { inset: 52px 12px auto auto; width: min(420px, calc(100% - 24px)); }
+/* Keep the panel's close button below the parent map's window controls. */
+#attenuation-panel { inset-block-start: 54px; max-height: calc(100% - 68px); }
+.output-display, .app-main:has(.setting-group--comb) .output-display {
+  --display-ink: #eff6ff;
+  --display-lamp: #adbfda;
+  height: clamp(112px, 14vh, 160px); margin-top: 0;
+  background: linear-gradient(112deg, #112542, #1b3966 75%, #1c4475);
+  border: none; padding: 0; border-radius: 11px; box-shadow: none;
+}
+.output-display[data-phase="running"] { --display-ink: #77f6df; --display-lamp: #5ef4d7; }
+.output-display[data-phase="unknown"] { --display-ink: #ffc781; --display-lamp: #ffab54; }
+:is([data-phase="starting"], [data-phase="stopping"]) .instrument-state { --display-lamp: #7ad3ff; }
+.instrument-glass {
+  color: #bdcfe8; background: radial-gradient(circle, #ecf5ff12 .75px, transparent 1px) 0 0 / 5px 5px;
+  box-shadow: inset 0 1px 0 #ffffff19; border: none;
+}
+.instrument-description { color: #e4efff; }
+.instrument-description span:not(:empty) + small:not(:empty), .instrument-clock { border-color: #ffffff40; }
+.instrument-track { background: #ffffff25; }
+.instrument-fill { background: #5ad9ff; }
+.instrument-scale { background: linear-gradient(to right, #b9d9ff66 1px, transparent 1px) top left / calc(100% / 12) 5px repeat-x; }
+.instrument-shadow { fill: #ffffff0c; }
+.operation-power-panel { background: #f4f7fc; border: 1px solid #e1e8f2; border-radius: 9px; }
+.output-footer { background: #f8fafd; border-color: var(--rule); box-shadow: 0 -4px 12px #15315808; }
+.setting-title { color: #1c334f; }
+.wave-group wa-button::part(button), .band-source-choice::part(button), .defense-group wa-button::part(button) {
+  background: #fff; border-color: #cdd8e6; color: #354b68; box-shadow: none;
+}
+:is(.wave-group,.defense-group) wa-button[aria-pressed="true"]::part(button) {
+  color: white; border-color: #1556ca; background: #155bd9; box-shadow: 0 2px 4px #1258ce1f;
+}
+:is(.wave-group,.defense-group) wa-button[aria-pressed="true"]::part(button)::after { display: none; }
+.band-source-choice[aria-pressed="true"]::part(button) { background: #edf4ff; color: #0d50c3; border-color: #488af2; }
+.noise-head { background: #f0f4fa; color: #4d6280; }
+#noise-frequency-list { background: white; border-color: #dbe3ee; }
+.noise-frequency-row.is-selected { background: #f0f6ff; }
+.noise-frequency-row:not(.is-selected) wa-number-input::part(number-input) { background: #f7f9fc; border-color: #dbe3ee; }
+
+@media (max-width: 960px) {
+  .app-header { border: none; }
+  #open-logs::part(button) { font-size: 0; gap: 0; }
+  .app-header #open-interface-settings span { display: none; }
+  #open-logs wa-icon { margin: 0; }
+  .app-main:has(.setting-group--comb) { --stack-gap: 14px; }
+  .app-main .output-display, .app-main:has(.setting-group--comb) .output-display { height: 86px; }
+  .instrument-glass { --gap: 15px; grid-template-columns: 128px minmax(0, 1fr) 120px; }
+  .instrument-state { font-size: 21px; }
+  .instrument-description { margin-top: 5px; font-size: 12px; gap: 6px; }
+  .instrument-description small { font-size: 11px; }
+  .instrument-description span:not(:empty) + small:not(:empty) { padding-left: 6px; }
+  .instrument-clock small { font-size: 9px; letter-spacing: 0; }
+  .instrument-heading { font-size: 11px; letter-spacing: 0; }
+  .instrument-track { height: 18px; margin: 6px 0; }
+  .instrument-scale { padding-top: 8px; font-size: 10px; }
+  .instrument-clock svg { margin-top: 8px; }
+  .operation-power-panel { padding: 7px 0; gap: 0; margin-top: 8px; min-height: 50px; }
+  .power-panel-heading, .power-amplifier-electrical { display: none; }
+  .power-amplifier-grid { gap: 0; }
+  .power-amplifier-card { display: flex; flex-direction: column; align-items: center; padding: 0; gap: 1px; }
+  .power-amplifier-card:first-child { border-left: none; }
+  .power-amplifier-heading { display: flex; align-items: center; gap: 4px; flex-direction: row-reverse; }
+  .power-amplifier-status { font-size: 0; gap: 0; }
+  .power-amplifier-status::before { width: 5px; height: 5px; }
+  .power-amplifier-heading h3 { font: 500 11px/15px var(--wa-font-family-body); }
+  .power-amplifier-values > strong { font-size: 15px; }
+  #configuration { padding-top: 12px; padding-bottom: 10px; }
+  .setting-heading, .defense-settings .setting-heading { min-height: 21px; margin-bottom: 7px; gap: 10px; justify-content: space-between; }
+  .setting-title { font-size: 14px; gap: 7px; flex: none; }
+  #band-hint { text-align: right; text-wrap: balance; }
+  .choice-group .setting-heading { justify-content: space-between; }
+  .setting-title::before { height: 13px; background: #1765de; }
+  .setting-heading span, .action-hint, .duration-line span, #output-error, #output-status { font-size: 12px; }
+  .wave-group, .defense-group, .band-selection-row { gap: 6px; }
+  .wave-group wa-button::part(button), .band-source-choice::part(button), .defense-group wa-button::part(button) {
+    min-height: 36px; padding: 0 3px; border-radius: 7px; font-size: 13px; font-weight: 550;
+  }
+  .wave-group wa-button::part(button) { min-height: 46px; gap: 5px; }
+  .wave-group svg { display: block; margin: 0 auto 1px; width: 29px; height: 18px; stroke-width: 2.5; }
+  .wave-group wa-button[aria-pressed="true"] svg { stroke: white; }
+  .defense-settings { margin-top: 13px; }
+  .defense-center { grid-template-columns: minmax(150px, .8fr) 1fr; padding: 8px; gap: 12px; }
+  .defense-route { font-size: 12px; }
+  .settings-layout { display: flex; flex-direction: column; gap: 14px; margin-top: 13px; }
+  .band-source-choice::part(button) { min-height: 48px; font-size: 12px; }
+  .band-source-choice small { font-size: 11px; }
+  .setting-group--comb { grid-template-columns: minmax(0, 1fr); }
+  .noise-head, .noise-frequency-row {
+    grid-template-columns: 79px minmax(78px,1fr) repeat(2,minmax(90px,1.1fr)) 60px;
+    column-gap: 6px; padding-inline: 10px;
+  }
+  .noise-head { height: 30px; font-size: 11px; }
+  .noise-frequency-row { min-height: 39px; padding-block: 3px; }
+  .noise-frequency-row wa-number-input::part(number-input) { height: 32px; min-height: 32px; }
+  .noise-frequency-row wa-number-input::part(stepper) { height: 30px; }
+  .noise-frequency-row label { gap: 5px; font-size: 13px; }
+  .noise-select { width: 15px; height: 15px; }
+  .noise-range, .noise-width { font-size: 12px; }
+  .noise-frequency-row wa-number-input::part(input) { padding-inline: 0; font-size: 13px; }
+  .noise-frequency-row wa-number-input::part(stepper) { inline-size: 20px; }
+  .noise-frequency-row .noise-stop::before { display: none; }
+  .output-options { display: grid; grid-template-columns: 32% 1fr; gap: 14px; border: none; padding: 0; }
+  .duration-line { display: block; border: none; padding: 0; }
+  .duration-line span { margin: 5px 0 8px 10px; }
+  #duration-seconds { width: 100%; min-width: 0; }
+  #duration-seconds::part(form-control-label) { display: none; }
+  #duration-seconds::part(number-input) { min-height: 37px; }
+  #duration-seconds::part(input) { font-size: 17px; }
+  .narrow-control { margin: 0; border-left: 1px solid var(--rule); padding-left: 14px; }
+  .narrow-row { padding: 4px 0; }
+  .narrow-row strong, .narrow-row small { display: inline; font-size: 12px; }
+  .narrow-row small { margin-left: 7px; font: 11px var(--wa-font-family-body); }
+  .narrow-row small { display: inline-block; vertical-align: middle; line-height: 1.25; }
+  .output-footer { min-height: 68px; padding-block: 9px; gap: 8px; }
+  .selection { font-size: 13px; flex-wrap: wrap; }
+  .selection span { font-size: 11px; padding: 2px 5px; gap: 4px; }
+  .comb-feedback { flex-wrap: wrap; margin-top: 2px; gap: 4px; }
+  #lock-notice { font-size: 12px; gap: 3px; }
+  #start-output { width: 130px; }
+  #start-output::part(button) { font-size: 15px; min-height: 42px; }
+}
+@media (max-width: 585px) {
+  #device-address { display: none; }
+  .noise-head span { font-size: 10px; }
+  .band-selection-row { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .wave-group wa-button::part(button) { flex-direction: column; gap: 1px; min-height: 52px; }
+}
+@media (max-width: 505px) {
+  :root { --gutter: 12px; }
+  .app-header { padding-right: 82px; gap: 0; }
+  .app-header h1 { font-size: 15px; }
+  #open-logs, #open-interface-settings, .instrument-meter, .noise-range, .noise-head span:nth-child(2) { display: none; }
+  #connect-button::part(button) { padding-inline: 7px; font-size: 12px; }
+  .app-main .output-display, .app-main:has(.setting-group--comb) .output-display { height: 68px; }
+  .instrument-glass { grid-template-columns: 1fr 112px; }
+  .instrument-state { font-size: 18px; }
+  .instrument-clock svg { margin-top: 3px; }
+  .power-amplifier-heading h3, .power-amplifier-values > strong > small { font-size: 9px; }
+  .power-amplifier-heading { gap: 2px; }
+  .power-amplifier-values > strong { font-size: 12px; }
+  .wave-group, .defense-group { gap: 4px; }
+  .wave-group wa-button::part(button), .defense-group wa-button::part(button) { font-size: 12px; padding: 0; }
+  .wave-group wa-button::part(button) { gap: 2px; height: 52px; }
+  .defense-group { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .noise-head, .noise-frequency-row { grid-template-columns: 71px repeat(2,minmax(0,1fr)) 52px; padding-inline: 6px; column-gap: 5px; }
+  .noise-frequency-row wa-number-input::part(stepper) { inline-size: 15px; }
+  .noise-frequency-row label { font-size: 12px; }
+  .setting-group, .output-options, .defense-center { grid-template-columns: minmax(0,1fr); }
+  .duration-line { display: flex; gap: 9px; }
+  #duration-seconds { width: 42%; }
+  .duration-line span { margin-bottom: 0; }
+  .narrow-control { padding-left: 0; border-left: none; }
+  #start-output { width: 108px; }
+  #start-output::part(button) { font-size: 13px; }
+  #lock-notice { display: none; }
+  .connection-panel { padding: 12px; }
+  .connection-form { grid-template-columns: 1fr 78px; gap: 9px; }
+  :is(#panel-connect,#disconnect-button) { grid-column: 1 / -1; }
+}
+@media (max-height: 505px) {
+  .operation-power-panel { min-height: 40px; padding-block: 2px; margin-top: 4px; }
+  .instrument-glass { grid-template-columns: 1fr 100px; }
+  .instrument-meter { display: none; }
+  .app-main .output-display, .app-main:has(.setting-group--comb) .output-display { height: 65px; }
+  .output-footer { min-height: 56px; padding-block: 6px; }
+}

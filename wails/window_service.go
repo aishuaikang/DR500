@@ -129,7 +129,7 @@ func (service *WindowService) window(name string) application.Window {
 
 func (service *WindowService) openOperation() {
 	options := application.WebviewWindowOptions{
-		Name: "operation", Title: "DR500 操作台", URL: "/index.html",
+		Name: "operation", Title: "操作台 · 信号控制系统", URL: "/index.html",
 		Width: 1160, Height: 840, MinWidth: operationMinWidth, MinHeight: 700,
 		Frameless: true,
 		Mac:       glassWindowOptions(),

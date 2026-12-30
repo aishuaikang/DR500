@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light" />
-    <title>DR500 操作台</title>
+    <link rel="icon" href="/assets/signal.svg" />
+    <title>操作台 · 信号控制系统</title>
     <link rel="stylesheet" href="/vendor/webawesome/styles/themes/default.css" />
     <link rel="stylesheet" href="./shared.css" />
     <link rel="stylesheet" href="./frequency-fields.css" />
@@ -12,6 +13,7 @@
     <link rel="stylesheet" href="./output-display.css" />
     <link rel="stylesheet" href="./power-amplifiers.css" />
     <link rel="stylesheet" href="./operation.css" />
+    <link rel="stylesheet" href="./attenuation.css" />
     <script type="module" src="/vendor/webawesome/webawesome.loader.js"></script>
     <script type="module" src="/vendor/webawesome/translations/zh-cn.js"></script>
     <script type="module" src="./operation.js"></script>
@@ -20,8 +22,8 @@
     <div class="app-shell">
       <header class="app-header">
         <div class="brand">
-          <img class="app-mark" src="./assets/dr500.svg" alt="" draggable="false" />
-          <strong>DR500</strong>
+          <img class="app-mark" src="./assets/signal.svg" alt="" draggable="false" />
+          <strong>信号控制系统</strong>
         </div>
         <h1>操作台</h1>
         <button type="button" id="connection-toggle" popovertarget="connection-panel" title="设备连接设置">
@@ -61,7 +63,31 @@
         <section class="power-amplifier-panel operation-power-panel" aria-labelledby="power-title" title="六个信号源按路由显示四个物理功放的电功率（电压 × 电流，非射频功率）；Signal04 与 Signal05 共用 PA4。悬停查看路由与完整采样信息。">
           <div class="power-panel-heading"><h2 id="power-title">功放电功率</h2><span>电压 × 电流 · 非射频功率</span></div>
           <div id="power-amplifiers" class="power-amplifier-grid"></div>
+          <button type="button" id="attenuation-toggle" title="设置衰减值" popovertarget="attenuation-panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v9m0 4v5M12 3v3m0 4v11M19 3v11m0 4v3"/><circle cx="5" cy="14" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="19" cy="16" r="2"/></svg>
+            设置衰减值
+          </button>
         </section>
+        <aside id="attenuation-panel" popover="auto" aria-labelledby="attenuation-title">
+          <div class="att-header">
+            <h2 id="attenuation-title">设置衰减值</h2>
+            <button type="button" class="att-close" popovertarget="attenuation-panel" popovertargetaction="hide" aria-label="关闭衰减设置"><wa-icon src="./assets/icons/x.svg"></wa-icon></button>
+          </div>
+          <div class="att-body">
+            <p class="att-help">数值越大，信号越弱。拖动滑块或输入数值后，按通道提交。</p>
+            <p id="att-notice" role="status"></p>
+            <section aria-labelledby="att-pa-title">
+              <div class="att-heading"><h3 id="att-pa-title">功放 ATT</h3><span>0～10 档</span></div>
+              <div id="att-pa-rows"></div>
+            </section>
+            <section aria-labelledby="att-digital-title">
+              <div class="att-heading"><h3 id="att-digital-title">数字源衰减</h3><span>手动 10～40 dB · 最多三位小数</span></div>
+              <div id="att-digital-rows"></div>
+              <div class="att-auto"><p id="att-mode"></p><button type="button" id="att-restore">恢复自动</button></div>
+              <p class="att-help">数字源不支持读回。下发记录和自动预设均为参考值。</p>
+            </section>
+          </div>
+        </aside>
         <form id="output-form" novalidate>
           <div id="configuration">
             <section class="choice-group">
@@ -84,7 +110,7 @@
               </div>
               <div class="defense-group" id="defense-mode-group" role="group" aria-labelledby="defense-title"></div>
               <div class="defense-center" id="aimed-frequency-settings" hidden>
-                <wa-number-input class="frequency-input" id="center-frequency-defense" size="s" label="中心频点（MHz）" min="300" max="8000" step="1" required aria-describedby="aimed-route"></wa-number-input>
+                <wa-number-input class="frequency-input" id="center-frequency-defense" size="s" label="中心频点（MHz）" step="1" required aria-describedby="aimed-route"></wa-number-input>
                 <div class="defense-route">
                   <strong>自动匹配信号源 · 总带宽 80 MHz</strong>
                   <span id="aimed-route" role="status"></span>

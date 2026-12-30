@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="none">
-  <title>DR500</title>
+  <title>信号控制系统</title>
   <defs>
     <linearGradient id="tile" x1="26" y1="4" x2="98" y2="126" gradientUnits="userSpaceOnUse">
       <stop stop-color="#3086ff"/>
@@ -19,7 +19,7 @@
   </defs>
   <rect x="3" y="3" width="122" height="122" rx="30" fill="url(#tile)" stroke="url(#rim)" stroke-width="2"/>
   <g stroke-linecap="round" stroke-linejoin="round">
-    <path d="M32 42V28H66a36 36 0 0 1 0 72H32V86" stroke="white" stroke-width="14"/>
-    <path d="M18 64h15c10 0 11-15 18-15s9 30 17 30 8-15 16-15" stroke="url(#signal)" stroke-width="11"/>
+    <path d="M22 56v16m84-16v16" stroke="url(#signal)" stroke-width="11"/>
+    <path d="M43 42v44m21-60v76m21-58v40" stroke="white" stroke-width="12"/>
   </g>
 </svg>

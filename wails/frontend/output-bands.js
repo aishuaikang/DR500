@@ -19,9 +19,26 @@ export function createBands(state) {
   return { special, noise };
 }
 
-export function specialBandHint(band, mode) {
+export function signal06Preset(band, mode) {
+  if (band?.source !== 6 || ![49, 50, 51, COMB_MODE].includes(mode)) return;
+  return mode === COMB_MODE ? band.combPreset : band;
+}
+
+// Other consoles can have a different selection. A running task supplies its
+// own waveform and frequencies, all validated to belong to the same band.
+export function plannedSignal06Preset(bands, plan) {
+  const special = plan?.special;
+  if (special?.source !== 6) return;
+  const mhz = special.mode === COMB_MODE
+    ? Number(special.frequenciesText?.trim().split(/[,，;；\s]+/)[0]) : special.centerMHz;
+  const band = bands.find((item) => item.source === 6 && mhz >= item.lowMHz && mhz <= item.highMHz);
+  return signal06Preset(band, special.mode);
+}
+
+export function specialBandHint(band, mode, manualDB) {
   const hint = "仅可单选　·　单位 MHz" + (band?.source === 6 ? "　·　上限归下一频段" : "");
-  const preset = mode === COMB_MODE ? band?.combPreset : band;
+  if (band?.source === 6 && Number.isFinite(manualDB)) return hint + "　·　启动前沿用手动衰减 " + manualDB + " dB";
+  const preset = signal06Preset(band, mode);
   if (!preset?.startupAttenuationDB) return hint;
   const note = preset.powerNoteW ? `　·　功率备注 ${preset.powerNoteW} W` : "";
   return `${hint}　·　启动前自动衰减 ${preset.startupAttenuationDB} dB${note}`;
