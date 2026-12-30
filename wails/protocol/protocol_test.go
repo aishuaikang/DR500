@@ -343,8 +343,8 @@ func TestCommandPayloadVectors(t *testing.T) {
 		}, []byte{0x01, 0x02, 0x03, 0xe8, 0x04, 0x1a}},
 		{"legacy frequency query", func() ([]byte, error) { return LegacyFrequencyQueryPayload(3) }, []byte{0x00, 0x03, 0x00, 0x00, 0x00, 0x00}},
 		{"narrowband", func() ([]byte, error) {
-			return NarrowbandPayload([]NarrowbandEntry{{Address: 1, Enabled: true}, {Address: 2}})
-		}, []byte{0x01, 0x02, 0x01, 0x01, 0x02, 0x00}},
+			return NarrowbandPayload([]NarrowbandEntry{{Address: 1, Enabled: true}})
+		}, []byte{0x01, 0x01, 0x01, 0x01}},
 		{"tone", func() ([]byte, error) { return ExternalTonePayload(1999, 20000) }, []byte{0x00, 0x07, 0xcf, 0x4e, 0x20}},
 		{"gfsk", func() ([]byte, error) { return ExternalGFSKPayload(2800) }, []byte{0x00, 0x0a, 0xf0}},
 		{"attenuation", func() ([]byte, error) { return AttenuationPayloadDB(12.345) }, []byte{0x00, 0x00, 0x30, 0x39}},
@@ -428,8 +428,12 @@ func TestOperatorInputValidation(t *testing.T) {
 	if _, err := LegacyFrequencyPayload([]LegacyFrequencyEntry{{Address: 2, StartMHz: 999, StopMHz: 1199}}); err == nil {
 		t.Fatal("out-of-band legacy frequency was accepted")
 	}
-	if _, err := NarrowbandPayload([]NarrowbandEntry{{Address: 1}, {Address: 1}}); err == nil {
-		t.Fatal("duplicate narrowband address was accepted")
+	for _, entries := range [][]NarrowbandEntry{
+		nil, {{Address: 2}}, {{Address: 1}, {Address: 2}}, {{Address: 1}, {Address: 1}},
+	} {
+		if _, err := NarrowbandPayload(entries); err == nil {
+			t.Fatalf("invalid narrowband entries accepted: %+v", entries)
+		}
 	}
 }
 func TestRangeRepliesAndInvalidChannelPairs(t *testing.T) {

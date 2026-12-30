@@ -98,6 +98,15 @@ func newInterfaceService(controller *Controller, dir string) *InterfaceService {
 	} else {
 		service.store = store
 		service.run = store.snapshot().Run
+		// Old journals can refer to the three-band amplifier as PA2. Only
+		// migrate unfinished stop plans. Keep the original request for the audit log.
+		if run := service.run; runNeedsRecovery(run) {
+			channels := run.Plan.Targets.Narrow
+			if slices.Equal(channels, []int{2}) || slices.Equal(channels, []int{1, 2}) {
+				run.Plan.NarrowChannels = []int{1}
+				run.Plan.Targets.Narrow = []int{1}
+			}
+		}
 	}
 	controller.setEmitter(service.observeDevice)
 	return service

@@ -118,7 +118,7 @@ func (client *interfaceTestClient) call(t *testing.T, method string, params any)
 }
 
 func interfaceTestNarrowRequest() OutputRequest {
-	return OutputRequest{Kind: "narrow", DurationSeconds: 60, NarrowChannels: []int{2}}
+	return OutputRequest{Kind: "narrow", DurationSeconds: 60, NarrowChannels: []int{1}}
 }
 
 func waitInterfaceState(t *testing.T, service *InterfaceService, match func(InterfaceState) bool) InterfaceState {
@@ -168,7 +168,7 @@ func startInterfaceNarrow(t *testing.T, rig *interfaceTestRig, client *interface
 	if pending.Type != "accepted" || pending.OperationID != reply.OperationID || pending.RunID != reply.RunID {
 		t.Fatalf("执行中的重复请求另建了输出任务：%+v", pending)
 	}
-	expectEngineFrame(t, rig.device, 0xFF, 0x2C, "01 01 02 01")
+	expectEngineFrame(t, rig.device, 0xFF, 0x2C, "01 01 01 01")
 	// The intent must already exist on disk when the first ON reaches hardware.
 	data, err := os.ReadFile(filepath.Join(rig.dir, "interface-tasks.json"))
 	if err != nil {
@@ -199,7 +199,7 @@ func startInterfaceNarrow(t *testing.T, rig *interfaceTestRig, client *interface
 
 func acknowledgeInterfaceStop(t *testing.T, rig *interfaceTestRig) {
 	t.Helper()
-	expectEngineFrame(t, rig.device, 0xFF, 0x2C, "01 01 02 00")
+	expectEngineFrame(t, rig.device, 0xFF, 0x2C, "01 01 01 00")
 	if state := rig.service.GetInterfaceState(); state.Run == nil || state.Run.Phase != "stopping" {
 		t.Fatalf("关闭尚未确认时状态错误：%+v", state.Run)
 	}
@@ -208,8 +208,8 @@ func acknowledgeInterfaceStop(t *testing.T, rig *interfaceTestRig) {
 		return state.Run != nil && state.Run.Phase == "stopped" && !state.Device.OutputLocked
 	})
 	state := rig.controller.GetState()
-	if state.Narrow[1].Enabled || !state.Narrow[1].Confirmed {
-		t.Fatalf("未取得真实关闭确认：%+v", state.Narrow[1])
+	if state.Narrow[0].Enabled || !state.Narrow[0].Confirmed {
+		t.Fatalf("未取得真实关闭确认：%+v", state.Narrow[0])
 	}
 	acknowledgeInterfacePowerRefresh(t, rig, false)
 }
@@ -638,6 +638,25 @@ func TestInterfaceOutputDurationBoundariesInBothProtocols(t *testing.T) {
 	}
 }
 
+func TestInterfaceRejectsRetiredNarrowChannels(t *testing.T) {
+	for _, transport := range []string{"tcp", "mqtt"} {
+		t.Run(transport, func(t *testing.T) {
+			rig := newInterfaceTestRig(t, "")
+			owner := newInterfaceTestClient(t, rig.service, transport, "owner", true)
+			for _, channels := range [][]int{{2}, {1, 2}} {
+				request := interfaceTestNarrowRequest()
+				request.NarrowChannels = channels
+				for _, method := range []string{"output.preview", "output.start"} {
+					if reply := owner.call(t, method, request); reply.Code != "INVALID_ARGUMENT" {
+						t.Fatalf("%s 未拒绝旧窄带选择 %v：%+v", method, channels, reply)
+					}
+				}
+			}
+			expectOutputQuiet(t, rig.device, 30*time.Millisecond)
+		})
+	}
+}
+
 func TestInterfaceDuplicateRequestsSurviveRestart(t *testing.T) {
 	rig := newInterfaceTestRig(t, "")
 	owner := newInterfaceTestClient(t, rig.service, "tcp", "owner", true)
@@ -647,7 +666,7 @@ func TestInterfaceDuplicateRequestsSurviveRestart(t *testing.T) {
 		t.Fatalf("重复启动没有返回原任务结果：%+v", duplicate)
 	}
 	conflict := request
-	conflict.Params = json.RawMessage(`{"kind":"narrow","durationSeconds":60,"narrowChannels":[1]}`)
+	conflict.Params = json.RawMessage(`{"kind":"narrow","durationSeconds":30,"narrowChannels":[1]}`)
 	if reply := rig.service.handleRemote(owner.peer, conflict); reply.Code != "ID_CONFLICT" {
 		t.Fatalf("相同请求编号接受了不同参数：%+v", reply)
 	}
@@ -683,6 +702,24 @@ func TestInterfaceRecoveryOnlyClosesUnfinishedJournal(t *testing.T) {
 		t.Fatalf("恢复任务身份或控制权错误：run=%+v owner=%+v", state.Run, state.Owner)
 	}
 	expectOutputQuiet(t, restarted.device, 30*time.Millisecond)
+}
+
+func TestInterfaceRecoveryClosesLegacyNarrowOnPA1(t *testing.T) {
+	for _, channels := range [][]int{{2}, {1, 2}} {
+		t.Run(fmt.Sprint(channels), func(t *testing.T) {
+			dir := t.TempDir()
+			run := &ControlRun{ID: "previous", Phase: "running",
+				Request: OutputRequest{Kind: "narrow", NarrowChannels: channels, DurationSeconds: 60},
+				Plan:    OutputPlan{Label: "窄带", NarrowChannels: channels, Targets: OutputTargets{Narrow: channels}},
+			}
+			if err := writeInterfaceJSON(filepath.Join(dir, "interface-tasks.json"), interfaceJournal{Version: 1, Run: run}); err != nil {
+				t.Fatal(err)
+			}
+			rig := newInterfaceTestRig(t, dir)
+			acknowledgeInterfaceStop(t, rig)
+			expectOutputQuiet(t, rig.device, 30*time.Millisecond)
+		})
+	}
 }
 
 func TestInterfaceSubscriptionSnapshotPrecedesContiguousEvents(t *testing.T) {

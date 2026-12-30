@@ -40,7 +40,13 @@ test('频段参数同步通道号，广播保留选中通道顺序和独立开�
   assert.throws(() => build('range', { start1: 981, stop1: 1000 }), /20 MHz/);
   assert.throws(() => build('range', { start1: 980, stop1: 1001 }), /截止频率/);
   assert.equal(build('link', { address: 'FF', use1: true, use2: true, switch1: 1, switch2: 0 }), '7E 15 FF 21 00 05 02 01 01 02 00 C0 7F');
-  assert.equal(build('narrow', { use1: true, use2: true, switch1: 1, switch2: 1 }), '7E 15 FF 2C 00 06 01 02 01 01 02 01 B2 7F');
+});
+
+test('窄带只允许 PA1，开关各使用一条单通道报文', () => {
+  assert.equal(build('narrow', { use1: true, switch1: 1 }), '7E 15 FF 2C 00 04 01 01 01 01 B8 7F');
+  assert.equal(build('narrow', { use1: true, switch1: 0 }), '7E 15 FF 2C 00 04 01 01 01 00 B9 7F');
+  assert.throws(() => build('narrow', { use2: true, switch2: 1 }), /仅支持 PA1/);
+  assert.throws(() => build('narrow', { use1: true, use2: true, switch1: 1, switch2: 0 }), /仅支持 PA1/);
   assert.throws(() => build('narrow'), /至少选择/);
 });
 
@@ -75,7 +81,7 @@ test('所有模板和自定义报文均可单独省略校验和，参数和帧�
   const inputs = {
     raw: { func: 'AB', raw: '7E 7F' }, status: {}, version: {}, heartbeat: {},
     range: { start1: 750, stop1: 800 }, query: {}, link: { switch1: 1 },
-    narrow: { use2: true, switch2: 0 }, tone: { center: 1500, duration: 0 },
+    narrow: { use1: true, switch1: 0 }, tone: { center: 1500, duration: 0 },
     dual: { center: 1500, offset: 1000, duration: 60 }, gfsk: { center: 4100, duration: 60 },
     comb: { count: 1, point1: 1500, width1: 1, duration: 0 }, level: { db: 20 }, close: {},
   };

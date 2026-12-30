@@ -193,7 +193,7 @@ POSIX 系统中新建配置目录权限为 `0700`，通过临时文件写入并�
 
 ## 6. 输出请求与实例
 
-`output.preview` 与 `output.start` 使用完全相同的 `params`。字段是本次完整配置，不继承操作台草稿或上一次 PA2 选择。整数频率单位为 MHz，频偏单位为 kHz。
+`output.preview` 与 `output.start` 使用完全相同的 `params`。字段是本次完整配置，不继承操作台草稿或上一次窄带选择。整数频率单位为 MHz，频偏单位为 kHz。
 
 | `OutputRequest` 字段 | 类型与使用条件 |
 |---|---|
@@ -201,7 +201,7 @@ POSIX 系统中新建配置目录权限为 `0700`，通过临时文件写入并�
 | `name` | 防御模式：`aimed` / `barrage` / `sweep` / `comb`；其他类型省略或空字符串 |
 | `waveform` | 旧波形十进制代码：49 单音、50 双音、51 GFSK、40 梳状谱、52 噪声调频；防御或仅窄带时省略或 0 |
 | `durationSeconds` | 必填整数 10–120 |
-| `narrowChannels` | **必填数组**：`[]` 不开窄带、`[1]` PA1、`[2]` PA2、`[1,2]` 两路；不可缺省、为 `null`、重复或越界 |
+| `narrowChannels` | **必填数组**，仅接受 `[]`（不开窄带）或 `[1]`（开启 PA1）。`kind="narrow"` 时必须填 `[1]` |
 | `source` | 特殊波形/梳状防御可填 0 自动选择、5 Signal05、6 Signal06；普通固定防御省略或 0 |
 | `centerMHz` | 定频瞄准中心，或单音 / 双音 / GFSK 中心频率 |
 | `offsetKHz` | 双音频偏，整数 0–20000；单音 / GFSK 使用 0 |
@@ -215,10 +215,10 @@ POSIX 系统中新建配置目录权限为 `0700`，通过临时文件写入并�
 
 以下均为 `params` 示例，使用 `output.preview` 可检查实际计划。改用 `output.start` 时才会执行设备控制。
 
-定频瞄准防御，明确打开 PA2：
+定频瞄准防御，明确打开窄带 PA1：
 
 ```json
-{"kind":"defense","name":"aimed","centerMHz":995,"durationSeconds":10,"narrowChannels":[2]}
+{"kind":"defense","name":"aimed","centerMHz":995,"durationSeconds":10,"narrowChannels":[1]}
 ```
 
 宽带拦阻防御，不开窄带：
@@ -227,16 +227,16 @@ POSIX 系统中新建配置目录权限为 `0700`，通过临时文件写入并�
 {"kind":"defense","name":"barrage","durationSeconds":10,"narrowChannels":[]}
 ```
 
-扫频防御，明确打开 PA2：
+扫频防御，明确打开窄带 PA1：
 
 ```json
-{"kind":"defense","name":"sweep","durationSeconds":10,"narrowChannels":[2]}
+{"kind":"defense","name":"sweep","durationSeconds":10,"narrowChannels":[1]}
 ```
 
-梳状防御，自动选信号源并打开 PA2：
+梳状防御，自动选信号源并打开窄带 PA1：
 
 ```json
-{"kind":"defense","name":"comb","source":0,"frequenciesText":"500,515","bandwidthsText":"2,2","durationSeconds":10,"narrowChannels":[2]}
+{"kind":"defense","name":"comb","source":0,"frequenciesText":"500,515","bandwidthsText":"2,2","durationSeconds":10,"narrowChannels":[1]}
 ```
 
 宽带拦阻与扫频使用固定参数，不接受 `noise` 或 `source` 覆盖：
@@ -250,7 +250,7 @@ POSIX 系统中新建配置目录权限为 `0700`，通过临时文件写入并�
 
 当前扫频防御与宽带拦阻使用相同的固定频段和设备控制流程，没有额外扫速、步进或驻留参数。
 
-定频瞄准也开启这四路，只将 `centerMHz` 所属的一路改为总带宽 80 MHz。一般取中心 ±40 MHz；靠近该源边界时整体平移，保持在本源噪声配置范围内。例如 995 MHz 对应 Signal01，设置为 920–1000 MHz，其他三路保持固定值。中心必须在 70–8000 MHz，80 MHz 总带宽规则不变。PA1 / PA2 始终按显式数组选择。
+定频瞄准也开启这四路，只将 `centerMHz` 所属的一路改为总带宽 80 MHz。一般取中心 ±40 MHz；靠近该源边界时整体平移，保持在本源噪声配置范围内。例如 995 MHz 对应 Signal01，设置为 920–1000 MHz，其他三路保持固定值。中心必须在 70–8000 MHz，80 MHz 总带宽规则不变。窄带 PA1 按 `narrowChannels` 单独选择。
 
 定频瞄准的共享分界点归下一信号源：1000 MHz → Signal02，2000 MHz → Signal03，4000 MHz → Signal04。中心归属区间为 `[70,1000)`、`[1000,2000)`、`[2000,4000)`、`[4000,8000]`；各源实际生成的噪声频段仍可截止于其上界。
 
@@ -262,10 +262,10 @@ POSIX 系统中新建配置目录权限为 `0700`，通过临时文件写入并�
 {"kind":"waveform","waveform":49,"source":0,"centerMHz":6500,"durationSeconds":10,"narrowChannels":[]}
 ```
 
-双音，500 MHz、1000 kHz 频偏、打开 PA2：
+双音，500 MHz、1000 kHz 频偏、打开窄带 PA1：
 
 ```json
-{"kind":"waveform","waveform":50,"source":6,"centerMHz":500,"offsetKHz":1000,"durationSeconds":10,"narrowChannels":[2]}
+{"kind":"waveform","waveform":50,"source":6,"centerMHz":500,"offsetKHz":1000,"durationSeconds":10,"narrowChannels":[1]}
 ```
 
 GFSK：
@@ -283,7 +283,7 @@ GFSK：
 旧噪声调频的频段由本次请求选择和配置：
 
 ```json
-{"kind":"waveform","waveform":52,"noise":[{"address":1,"startMHz":860,"stopMHz":915},{"address":3,"startMHz":2400,"stopMHz":2485}],"durationSeconds":10,"narrowChannels":[2]}
+{"kind":"waveform","waveform":52,"noise":[{"address":1,"startMHz":860,"stopMHz":915},{"address":3,"startMHz":2400,"stopMHz":2485}],"durationSeconds":10,"narrowChannels":[1]}
 ```
 
 噪声配置允许使用对应上界作为截止频率。例如 Signal01 的 980–1000 MHz 正好为 20 MHz，以下请求有效：
@@ -292,10 +292,10 @@ GFSK：
 {"kind":"waveform","waveform":52,"noise":[{"address":1,"startMHz":980,"stopMHz":1000}],"durationSeconds":10,"narrowChannels":[]}
 ```
 
-仅开 PA2：
+仅开启窄带 PA1，覆盖 2400–2500 MHz、5150–5250 MHz、5720–5860 MHz。
 
 ```json
-{"kind":"narrow","durationSeconds":10,"narrowChannels":[2]}
+{"kind":"narrow","durationSeconds":10,"narrowChannels":[1]}
 ```
 
 单音、双音、GFSK、梳状谱及梳状防御共用以下范围。GUI 选择按钮与预览轴显示整千端点；Signal06 各段采用左闭右开提示，Signal05 的最后一段包含 8000 MHz。整数频点及公共 JSON 的 `device.special.bands[].highMHz` 仍使用各段最后一个合法整数：
@@ -367,7 +367,7 @@ GFSK：
 | `revision` / `outputLocked` | 设备状态修订号；有输出、启动或未确认关闭目标时保持锁定 |
 | `connection` | `phase,status,host,port,deviceStatus,deviceVersion,versionPending,versionError` |
 | `legacy[]` | Signal01–04：`address,lowMHz,highMHz,band,startMHz,stopMHz,enabled,enableConfirmed,enableResult,enableError,autoStopAt,closing,frequencyResult,frequencyQueryRevision,status,tone` |
-| `narrow[]` | PA1 / PA2：`address,enabled,confirmed,pending,closing,autoStopAt,status,tone` |
+| `narrow[]` | 仅 PA1（`address=1`），字段为 `address,enabled,confirmed,pending,closing,autoStopAt,status,tone` |
 | `powerAmplifiers[]` | 固定 4 个物理功放，`id=wideband-1..4`、`kind=wideband`、`address=1..4`；每项为实际 PA 的读回快照，见下节 |
 | `signalPowers[]` | 固定 6 个数字信号源视图，包含 Signal01–06 到物理 PA 的路由及对应读回；不是 6 路独立功率测量，见下节 |
 | `special` | `bands,status,tone,paStatus,paTone,lastSource,activeSource,activePA,activeOutputs,pendingStarts,pendingStops,unconfirmed`；活动项包含 `source,powerAmplifier,durationSeconds,autoStopAt` |
@@ -382,7 +382,7 @@ TCP / MQTT 接口阶段为 `disabled`、`connecting`、`connected`、`reconnecti
 
 ### 四物理功放与六信号源功率视图
 
-`device.powerAmplifiers` 固定包含 4 个物理功放，唯一身份为 `wideband-1` 至 `wideband-4`，`kind` 为 `wideband`，`address` 为 1–4。`device.signalPowers` 另行提供 Signal01–Signal06 六个数字信号源的功率视图。窄带 PA1 / PA2 保留原开关控制，不属于功率视图。
+`device.powerAmplifiers` 固定包含 4 个物理功放，唯一身份为 `wideband-1` 至 `wideband-4`，`kind` 为 `wideband`，`address` 为 1–4。`device.signalPowers` 另行提供 Signal01–Signal06 六个数字信号源的功率视图。窄带 PA1 单独控制开关，不计入功率视图。
 
 普通 Signal01–04 分别固定对应物理 PA1–PA4；Signal05 也固定对应 PA4，和 Signal04 共享 PA4 实际读数；Signal06 按设备已经确认开启的活动输出路由关联 PA1–PA4，从未确认时不猜测。信号源编号 5 / 6 不是物理功放地址。
 

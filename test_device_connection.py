@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QGroupBox, QLabel, QPushButton
 
 from SignalControlHost import MainWindow
 from signal_control_protocol import build_frame
@@ -62,6 +62,20 @@ class DeviceConnectionTests(unittest.TestCase):
             self.assertTrue(chunk)
             data += chunk
         self.assertEqual(data, expected)
+
+    def test_narrowband_pa1_controls(self):
+        group = next(g for g in self.window.findChildren(QGroupBox) if g.title() == "窄带功放控制")
+        labels = [label.text() for label in group.findChildren(QLabel)]
+        self.assertIn("PA1　2400–2500 MHz、5150–5250 MHz、5720–5860 MHz", labels)
+        buttons = {b.text(): b for b in group.findChildren(QPushButton)}
+        self.assertEqual(set(buttons), {"打开", "关闭"})
+        for action, value in (("打开", 1), ("关闭", 0)):
+            buttons[action].click()
+            self.expect_request(self.device, build_frame(0xFF, 0x2C, bytes((1, 1, 1, value))))
+            self.assertIs(self.window.pending_narrow_enabled, bool(value))
+            self.device.sendall(build_frame(0xFF, 0x2C))
+            self.wait_until(lambda: self.window.narrow_status.text() == action)
+            self.assertIsNone(self.window.pending_narrow_enabled)
 
     def test_handshake_and_version(self):
         w = self.window

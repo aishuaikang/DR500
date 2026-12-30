@@ -285,9 +285,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.transport = TcpTransport()
         self.legacy_cards: dict[int, LegacySignalCard] = {}
-        self.narrow_checks: dict[int, QCheckBox] = {}
-        self.narrow_status: dict[int, QLabel] = {}
-        self.last_narrow_command: dict[int, bool] = {}
+        self.pending_narrow_enabled: bool | None = None
         self.pending_frequency_queries: dict[int, float] = {}
         self.pending_special_replies: dict[tuple[int, int], float] = {}
         self.narrow_deadline = 0.0
@@ -416,46 +414,21 @@ class MainWindow(QMainWindow):
         return panel
 
     def _build_narrowband_group(self) -> QGroupBox:
-        group = QGroupBox("窄带功放控制（2通道）")
+        group = QGroupBox("窄带功放控制")
         layout = QVBoxLayout(group)
-        grid = QGridLayout()
-        labels = {1: "窄带功放1", 2: "窄带功放2"}
-        for row, address in enumerate((1, 2)):
-            check = QCheckBox(labels[address])
-            status = QLabel("关闭/未知")
-            open_button = QPushButton("打开")
-            close_button = QPushButton("关闭")
-            open_button.setProperty("role", "success")
-            close_button.setProperty("role", "danger")
-            open_button.clicked.connect(
-                lambda _checked=False, addr=address: self._send_narrowband([(addr, True)])
-            )
-            close_button.clicked.connect(
-                lambda _checked=False, addr=address: self._send_narrowband([(addr, False)])
-            )
-            self.narrow_checks[address] = check
-            self.narrow_status[address] = status
-            grid.addWidget(check, row, 0)
-            grid.addWidget(status, row, 1)
-            grid.addWidget(open_button, row, 2)
-            grid.addWidget(close_button, row, 3)
-        layout.addLayout(grid)
-
-        buttons = QHBoxLayout()
-        open_selected = QPushButton("打开选中")
-        close_selected = QPushButton("关闭选中")
-        all_off = QPushButton("全部关闭")
-        open_selected.setProperty("role", "success")
-        close_selected.setProperty("role", "danger")
-        all_off.setProperty("role", "danger")
-        open_selected.clicked.connect(lambda: self._narrow_selected(True))
-        close_selected.clicked.connect(lambda: self._narrow_selected(False))
-        all_off.clicked.connect(lambda: self._send_narrowband([(1, False), (2, False)]))
-        buttons.addWidget(open_selected)
-        buttons.addWidget(close_selected)
-        buttons.addWidget(all_off)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
+        layout.addWidget(QLabel("PA1　2400–2500 MHz、5150–5250 MHz、5720–5860 MHz"))
+        controls = QHBoxLayout()
+        self.narrow_status = QLabel("关闭/未知")
+        controls.addWidget(self.narrow_status, 1)
+        open_button = QPushButton("打开")
+        close_button = QPushButton("关闭")
+        open_button.setProperty("role", "success")
+        close_button.setProperty("role", "danger")
+        open_button.clicked.connect(lambda: self._send_narrowband(True))
+        close_button.clicked.connect(lambda: self._send_narrowband(False))
+        controls.addWidget(open_button)
+        controls.addWidget(close_button)
+        layout.addLayout(controls)
         return group
 
     def _build_right_region(self) -> QWidget:
@@ -777,10 +750,9 @@ class MainWindow(QMainWindow):
         self.heartbeat_status_label.setText("未连接")
         self.pending_frequency_queries.clear()
         self.pending_special_replies.clear()
-        self.last_narrow_command.clear()
-        for label in self.narrow_status.values():
-            label.setText("状态未知")
-            label.setStyleSheet("")
+        self.pending_narrow_enabled = None
+        self.narrow_status.setText("状态未知")
+        self.narrow_status.setStyleSheet("")
         self.special_status_label.setText("当前输出：连接已断开，状态未知")
         self.special_status_label.setStyleSheet("")
         self.last_special_source = self.last_special_pa = self.last_special_function = 0
@@ -894,34 +866,16 @@ class MainWindow(QMainWindow):
             return
         self._send_command(0xFF, 0x28, payload)
 
-    def _send_narrowband(self, entries: list[tuple[int, bool]]) -> None:
-        if self.last_narrow_command:
+    def _send_narrowband(self, enabled: bool) -> None:
+        if self.pending_narrow_enabled is not None:
             self.statusBar().showMessage("窄带控制正在等待设备应答", 3000)
             return
-        try:
-            payload = narrowband_payload(entries)
-        except ProtocolError as exc:
-            self._show_error(str(exc))
-            return
-        description = ", ".join(
-            f"窄带{address}={'开' if enabled else '关'}" for address, enabled in entries
-        )
-        if self._send_command(0xFF, 0x2C, payload, description):
-            self.last_narrow_command = dict(entries)
+        payload = narrowband_payload([(1, enabled)])
+        action = "打开" if enabled else "关闭"
+        if self._send_command(0xFF, 0x2C, payload, f"窄带 PA1={action}"):
+            self.pending_narrow_enabled = enabled
             self.narrow_deadline = time.monotonic() + 8
-            for address, enabled in entries:
-                self.narrow_status[address].setText("命令已发送：" + ("打开" if enabled else "关闭"))
-
-    def _narrow_selected(self, enabled: bool) -> None:
-        entries = [
-            (address, enabled)
-            for address, checkbox in self.narrow_checks.items()
-            if checkbox.isChecked()
-        ]
-        if not entries:
-            self._show_error("请先选择窄带通道")
-            return
-        self._send_narrowband(entries)
+            self.narrow_status.setText("命令已发送：" + action)
 
     def _special_mode(self) -> int:
         return int(self.special_mode_combo.currentData())
@@ -1245,11 +1199,10 @@ class MainWindow(QMainWindow):
 
     def _expire_pending_replies(self) -> None:
         now = time.monotonic()
-        if self.last_narrow_command and now >= self.narrow_deadline:
-            for address in self.last_narrow_command:
-                self.narrow_status[address].setText("应答超时，状态未知")
-                self.narrow_status[address].setStyleSheet("color:#c62828")
-            self.last_narrow_command.clear()
+        if self.pending_narrow_enabled is not None and now >= self.narrow_deadline:
+            self.narrow_status.setText("应答超时，状态未知")
+            self.narrow_status.setStyleSheet("color:#c62828")
+            self.pending_narrow_enabled = None
         for address, deadline in list(self.pending_frequency_queries.items()):
             if now >= deadline:
                 self.legacy_cards[address].set_status("频段查询：应答超时", False)
@@ -1335,19 +1288,17 @@ class MainWindow(QMainWindow):
             if self.pending_special_status_source == frame.address:
                 self.pending_special_status_source = 0
         elif frame.function == 0x2C:
-            if frame.address != 0xFF or frame.params or not self.last_narrow_command:
+            enabled = self.pending_narrow_enabled
+            if frame.address != 0xFF or frame.params or enabled is None:
                 return
             ok = frame.ack == 0
-            for address, enabled in self.last_narrow_command.items():
-                self.narrow_status[address].setText(
-                    ("打开" if enabled else "关闭") if ok else frame.ack_text
-                )
-                self.narrow_status[address].setStyleSheet(
-                    "color:#16803a;font-weight:600" if ok and enabled
-                    else "color:#52606d" if ok
-                    else "color:#c62828;font-weight:600"
-                )
-            self.last_narrow_command.clear()
+            self.narrow_status.setText(("打开" if enabled else "关闭") if ok else frame.ack_text)
+            self.narrow_status.setStyleSheet(
+                "color:#16803a;font-weight:600" if ok and enabled
+                else "color:#52606d" if ok
+                else "color:#c62828;font-weight:600"
+            )
+            self.pending_narrow_enabled = None
         elif frame.address in (5, 6) and frame.function in (0x28, 0x31, 0x32, 0x33):
             if frame.ack == 0:
                 self.special_status_label.setText(

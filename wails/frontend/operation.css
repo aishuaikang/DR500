@@ -208,7 +208,6 @@
 .narrow-control { margin-top: clamp(14px, calc(10vh - 61px), 30px); }
 .narrow-control .setting-heading { margin-bottom: 1px; }
 .narrow-row { display: flex; justify-content: space-between; align-items: center; padding: clamp(9px, calc(5vh - 30px), 14px) 9px; gap: 8px; cursor: pointer; }
-.narrow-row + .narrow-row { border-top: 1px solid var(--rule); }
 .narrow-row strong { display: block; font-size: 16px; }
 .narrow-row small { display: block; font: 14px/1.45 var(--mono); margin-top: 4px; color: var(--wa-color-text-quiet); }
 .narrow-row:hover { background: #e8ecf066; }

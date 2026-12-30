@@ -278,7 +278,7 @@ func TestInterfaceTCPClientOwnerDisconnectClosesAndReconnectDoesNotReplay(t *tes
 	if accepted.Type != "accepted" || accepted.Code != "OK" {
 		t.Fatalf("同一连接未受理上级开启：%+v", accepted)
 	}
-	expectEngineFrame(t, rig.device, 0xFF, 0x2C, "01 01 02 01")
+	expectEngineFrame(t, rig.device, 0xFF, 0x2C, "01 01 01 01")
 	writeDeviceFrame(t, rig.device, 0xFF, 0x2C, nil)
 	result := upstream.wait(t, func(message APIMessage) bool { return message.Type == "result" && message.ID == start.ID })
 	if result.Code != "OK" || result.OperationID != accepted.OperationID {

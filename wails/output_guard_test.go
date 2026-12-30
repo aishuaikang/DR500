@@ -149,7 +149,7 @@ func TestOutputGuardNarrowQueuedStop(t *testing.T) {
 	if err := c.StopOutputNarrowband(); err != nil {
 		t.Fatal(err)
 	}
-	if s := c.GetState(); !s.OutputLocked || !s.Narrow[0].Closing || s.Narrow[1].Closing {
+	if s := c.GetState(); !s.OutputLocked || !s.Narrow[0].Closing {
 		t.Fatal("排队关闭应仅标记本次请求的窄带")
 	}
 	writeDeviceFrame(t, device, 0xFF, 0x2C, nil)
@@ -208,7 +208,7 @@ func TestOutputGuardReconnectKeepsOnlyUnconfirmedTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	readDeviceFrame(t, first)
-	if err := c.SetOutputNarrowband([]int{2}, 60); err != nil {
+	if err := c.SetOutputNarrowband([]int{1}, 60); err != nil {
 		t.Fatal(err)
 	}
 	readDeviceFrame(t, first)
@@ -223,7 +223,7 @@ func TestOutputGuardReconnectKeepsOnlyUnconfirmedTargets(t *testing.T) {
 	s = c.GetState()
 	if !s.OutputLocked || !slices.Equal(s.Special.Unconfirmed, []int{5}) ||
 		s.Legacy[1].Enabled || !s.Legacy[2].Enabled || s.Legacy[2].EnableConfirmed || s.Legacy[2].Closing ||
-		!s.Narrow[1].Enabled || s.Narrow[1].Confirmed || s.Narrow[1].AutoStopAt != "" {
+		!s.Narrow[0].Enabled || s.Narrow[0].Confirmed || s.Narrow[0].AutoStopAt != "" {
 		t.Fatal("重连后必须仅保留未确认关闭的目标，并清理原定时和待应答状态")
 	}
 	if err := c.BatchLegacyEnable([]int{3}, false); err != nil {
@@ -239,7 +239,7 @@ func TestOutputGuardReconnectKeepsOnlyUnconfirmedTargets(t *testing.T) {
 	if err := c.StopOutputNarrowband(); err != nil {
 		t.Fatal(err)
 	}
-	expectNarrowOutput(t, next, "01 01 02 00")
+	expectNarrowOutput(t, next, "01 01 01 00")
 	confirmNarrowOutput(t, c, next)
 	waitForState(t, c, func(s Snapshot) bool { return !s.OutputLocked })
 }

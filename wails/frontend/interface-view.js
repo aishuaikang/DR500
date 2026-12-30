@@ -95,11 +95,12 @@ export function deviceRows(device = {}) {
     rows.push({ name: `Signal${String(source).padStart(2, "0")}`, status, range: output ? `功放 ${output.powerAmplifier}` : "—",
       evidence: output && !unknown ? "设备控制应答" : "未确认", tone: unknown ? "error" : output ? "success" : "neutral", detail: "" });
   }
-  for (const channel of device.narrow || []) {
+  const channel = device.narrow?.find((entry) => entry.address === 1);
+  if (channel) {
     const status = channel.closing ? "等待关闭确认" : channel.pending ? "等待开启确认"
       : channel.confirmed ? channel.enabled ? "开启已确认" : "关闭已确认" : "未知";
-    rows.push({ name: "窄带 PA" + channel.address, status,
-      range: channel.address === 1 ? "100–300 MHz" : "2400–2500 · 5150–5250 · 5720–5860 MHz",
+    rows.push({ name: "窄带 PA1", status,
+      range: "2400–2500 MHz、5150–5250 MHz、5720–5860 MHz",
       evidence: channel.confirmed ? "设备控制应答" : "未确认", tone: channel.tone || "neutral", detail: channel.status || "" });
   }
   if (device.connection?.phase !== "connected") {

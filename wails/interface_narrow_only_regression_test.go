@@ -78,12 +78,11 @@ func TestInterfaceNarrowOnlyCanonicalFrontendRequests(t *testing.T) {
 		name     string
 		listJSON string
 		channels []int
-		on       string
-		off      string
+		reject   bool
 	}{
-		{name: "PA1", listJSON: "[1]", channels: []int{1}, on: "01 01 01 01", off: "01 01 01 00"},
-		{name: "PA2", listJSON: "[2]", channels: []int{2}, on: "01 01 02 01", off: "01 01 02 00"},
-		{name: "PA1和PA2", listJSON: "[1,2]", channels: []int{1, 2}, on: "01 02 01 01 02 01", off: "01 02 01 00 02 00"},
+		{name: "PA1", listJSON: "[1]", channels: []int{1}},
+		{name: "拒绝旧PA2", listJSON: "[2]", reject: true},
+		{name: "拒绝旧双通道", listJSON: "[1,2]", reject: true},
 	}
 	for _, test := range tests {
 		for _, seconds := range []int{10, 120} {
@@ -99,7 +98,23 @@ func TestInterfaceNarrowOnlyCanonicalFrontendRequests(t *testing.T) {
 					t.Fatal(err)
 				}
 				before := rig.controller.GetState()
+				if len(before.Narrow) != 1 || before.Narrow[0].Address != 1 {
+					t.Fatalf("设备应仅提供窄带 PA1：%+v", before.Narrow)
+				}
 				preview, err := rig.service.PreviewOutput(request)
+				if test.reject {
+					if err == nil {
+						t.Fatalf("预览接受了旧通道：%s", body)
+					}
+					if reply, err := rig.service.StartOutput(request); err == nil || reply.Code != "INVALID_ARGUMENT" {
+						t.Fatalf("启动接受了旧通道：%+v / %v", reply, err)
+					}
+					if rig.service.GetInterfaceState().Run != nil {
+						t.Fatal("旧通道请求创建了输出任务")
+					}
+					expectOutputQuiet(t, rig.device, 20*time.Millisecond)
+					return
+				}
 				if err != nil {
 					t.Fatalf("窄带完整请求不能预览：%s / %v", body, err)
 				}
@@ -118,7 +133,7 @@ func TestInterfaceNarrowOnlyCanonicalFrontendRequests(t *testing.T) {
 					rig.device,
 					0xFF,
 					0x2C,
-					test.on,
+					"01 01 01 01",
 				)
 				journal := assertNarrowOnlyJournal(t, rig, request, accepted, "starting")
 				operation, exists := journal.Operations[operationKey("local", accepted.ID)]
@@ -167,7 +182,7 @@ func TestInterfaceNarrowOnlyCanonicalFrontendRequests(t *testing.T) {
 					rig.device,
 					0xFF,
 					0x2C,
-					test.off,
+					"01 01 01 00",
 				)
 				assertNarrowOnlyJournal(t, rig, request, accepted, "stopping")
 				writeDeviceFrame(t, rig.device, 0xFF, 0x2C, nil)

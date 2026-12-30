@@ -25,7 +25,6 @@ test("同时到期只显示一个倒计时，分别确认的通道按各自时�
     ],
     narrow: [
       { address: 1, enabled: true, confirmed: true, autoStopAt: future(10000) },
-      { address: 2, enabled: true, pending: true },
     ],
     special: { activeOutputs: [{ source: 6, autoStopAt: future(10000) }] },
   };
@@ -46,24 +45,24 @@ test("多路噪声共用一个截止时间时缩短名称，独立时间仍列�
   const state = {
     connection: { phase: "connected" },
     legacy: [1, 2, 3, 4].map((address) => ({ address, enabled: true, enableConfirmed: true, autoStopAt: future(9000) })),
-    narrow: [1, 2].map((address) => ({ address, enabled: true, confirmed: true, autoStopAt: future(9200) })),
+    narrow: [{ address: 1, enabled: true, confirmed: true, autoStopAt: future(9200) }],
   };
-  assert.equal(clockSummary(outputClocks(state, now)), "噪声调频 剩余 00:09　PA1、PA2 剩余 00:10");
+  assert.equal(clockSummary(outputClocks(state, now)), "噪声调频 剩余 00:09　PA1 剩余 00:10");
   state.legacy[3].autoStopAt = future(3000);
-  assert.equal(clockSummary(outputClocks(state, now)), "Signal01、Signal02、Signal03 剩余 00:09　Signal04 剩余 00:03　PA1、PA2 剩余 00:10");
+  assert.equal(clockSummary(outputClocks(state, now)), "Signal01、Signal02、Signal03 剩余 00:09　Signal04 剩余 00:03　PA1 剩余 00:10");
 });
 
 test("应答相差不到一秒，倒计时不会在每次跳秒时交替合并和展开", () => {
   const state = {
     connection: { phase: "connected" },
     legacy: [{ address: 1, enabled: true, enableConfirmed: true, autoStopAt: future(10000) }],
-    narrow: [{ address: 2, enabled: true, confirmed: true, autoStopAt: future(10230) }],
+    narrow: [{ address: 1, enabled: true, confirmed: true, autoStopAt: future(10230) }],
   };
   const at = (offset) => clockSummary(outputClocks(state, now + offset));
-  assert.equal(at(0), "Signal01 剩余 00:10　PA2 剩余 00:11");
-  assert.equal(at(1000), "Signal01 剩余 00:09　PA2 剩余 00:10");
-  assert.equal(at(1250), "Signal01 剩余 00:09　PA2 剩余 00:09");
-  assert.equal(at(10000), "Signal01 等待关闭应答　PA2 剩余 00:01");
+  assert.equal(at(0), "Signal01 剩余 00:10　PA1 剩余 00:11");
+  assert.equal(at(1000), "Signal01 剩余 00:09　PA1 剩余 00:10");
+  assert.equal(at(1250), "Signal01 剩余 00:09　PA1 剩余 00:09");
+  assert.equal(at(10000), "Signal01 等待关闭应答　PA1 剩余 00:01");
   state.legacy[0].closing = true;
   assert.equal(at(10000), "剩余 00:01");
   state.narrow[0].pending = true;

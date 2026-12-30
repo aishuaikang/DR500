@@ -19,7 +19,7 @@ function scenario(t, selection = { special }) {
   const listeners = new Set();
   const abort = new AbortController();
   const calls = [];
-  const request = { narrow: [1, 2], durationSeconds: 60, ...selection };
+  const request = { narrow: [1], durationSeconds: 60, ...selection };
   let snapshot = {
     revision: 1, connection: { phase: "connected" }, legacy: [{ address: 2 }],
     narrow: request.narrow.map((address) => ({ address, enabled: true, pending: true })),
@@ -59,25 +59,23 @@ function scenario(t, selection = { special }) {
 }
 
 for (const reason of ["拒绝", "超时"]) {
-  test(`频段设置${reason}只回退本次窄带，等全部关闭确认后报告原始原因`, async (t) => {
+  test(`频段设置${reason}只回退本次窄带，等关闭确认后报告原始原因`, async (t) => {
     const { task, calls, tick, channel, publish } = scenario(t, { noise });
     const failure = assert.rejects(task, reason === "拒绝" ? /频段被拒绝.*窄带已关闭/ : /频段设置应答超时.*窄带已关闭/);
     let finished = false;
     failure.then(() => { finished = true; }, () => {});
     await tick(0);
     channel(1, on);
-    channel(2, on);
     await tick(0);
     await tick(500);
     if (reason === "拒绝") publish({ legacy: [{ ...noise[0], frequencyResult: "error", status: "频段被拒绝" }] });
     await tick(reason === "超时" ? 8000 : 0);
     assert.deepEqual(calls.map(([name]) => name), ["narrow", "frequency", "rollback"]);
     assert.equal(calls[2][2], on.autoStopAt);
-    channel(1, closed);
     publish({ legacy: [{ ...noise[0], frequencyResult: "success" }] });
     await tick(100);
     assert.equal(finished, false);
-    channel(2, closed);
+    channel(1, closed);
     await failure;
     assert.equal(calls.length, 3);
   });
@@ -143,31 +141,30 @@ for (const reason of ["取消", "断线", "已定时关闭"]) {
   });
 }
 
-test("两路窄带在同一条命令中开启，最后一路确认 500 毫秒后才允许启动特殊波形", async (t) => {
+test("窄带 PA1 开启确认 500 毫秒后才允许启动特殊波形", async (t) => {
   const { task, calls, tick, channel } = scenario(t);
   await tick(0);
-  channel(1, on);
   await tick(1600);
-  channel(2, on);
+  channel(1, on);
   await tick(0);
   await tick(499);
-  assert.deepEqual(calls, [["narrow", 0, [1, 2], 60]]);
+  assert.deepEqual(calls, [["narrow", 0, [1], 60]]);
   await tick(1);
   await task;
   assert.deepEqual(calls[1], ["special", 2100, special]);
 });
 
 test("窄带和噪声频段设置分别从各自应答算满 500 毫秒", async (t) => {
-  const { task, calls, tick, channel, publish } = scenario(t, { narrow: [2], noise });
+  const { task, calls, tick, channel, publish } = scenario(t, { narrow: [1], noise });
   await tick(800);
-  channel(2, on);
+  channel(1, on);
   await tick(0);
   await tick(500);
   await tick(200);
   publish({ legacy: [{ ...noise[0], frequencyResult: "success" }] });
   await tick(0);
   await tick(499);
-  assert.deepEqual(calls, [["narrow", 0, [2], 60], ["frequency", 1300, noise]]);
+  assert.deepEqual(calls, [["narrow", 0, [1], 60], ["frequency", 1300, noise]]);
   await tick(1);
   await task;
   assert.deepEqual(calls[2], ["noise", 2000, [2], 60]);
@@ -205,9 +202,9 @@ for (const reason of ["拒绝", "断线", "取消", "到期"]) {
 }
 
 test("只开窄带或只选波形时不插入额外命令和等待", async (t) => {
-  const narrowOnly = scenario(t, { narrow: [2] });
+  const narrowOnly = scenario(t, { narrow: [1] });
   await narrowOnly.task;
-  assert.deepEqual(narrowOnly.calls, [["narrow", 0, [2], 60]]);
+  assert.deepEqual(narrowOnly.calls, [["narrow", 0, [1], 60]]);
   const calls = [];
   await startConfiguredOutput({ narrow: [], special, durationSeconds: 60 },
     { startSpecial: async (request) => calls.push(request) }, null, new AbortController().signal);

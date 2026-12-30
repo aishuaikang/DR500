@@ -9,35 +9,34 @@ import (
 	"dr500/protocol"
 )
 
+func validateNarrowChannels(addresses []int) error {
+	if len(addresses) > 1 || (len(addresses) == 1 && addresses[0] != protocol.NarrowbandAddress) {
+		return errors.New("窄带仅支持 PA1")
+	}
+	return nil
+}
+
 // SetOutputNarrowband applies the selection captured when Start was pressed.
-// A channel which has never been requested needs no explicit off command.
 func (c *Controller) SetOutputNarrowband(addresses []int, durationSeconds int) error {
 	c.commandMu.Lock()
 	defer c.commandMu.Unlock()
 	if err := validateOutputDuration(durationSeconds); err != nil {
 		return c.reportError(err)
 	}
-	var selected [2]bool
-	for _, address := range addresses {
-		if address < 1 || address > len(selected) || selected[address-1] {
-			return c.reportError(errors.New("窄带地址必须是1或2且不能重复"))
+	if err := validateNarrowChannels(addresses); err != nil {
+		return c.reportError(err)
+	}
+	selected := len(addresses) == 1
+	if !selected {
+		c.mu.RLock()
+		enabled := c.state.Narrow[0].Enabled
+		c.mu.RUnlock()
+		if !enabled {
+			return nil
 		}
-		selected[address-1] = true
-	}
-	c.mu.RLock()
-	var entries []NarrowInput
-	for i, channel := range c.state.Narrow {
-		if selected[i] || channel.Enabled {
-			entries = append(entries, NarrowInput{Address: channel.Address, Enabled: selected[i]})
-		}
-	}
-	c.mu.RUnlock()
-	if len(entries) == 0 {
-		return nil
-	}
-	if len(addresses) == 0 {
 		durationSeconds = 0
 	}
+	entries := []NarrowInput{{Address: protocol.NarrowbandAddress, Enabled: selected}}
 	return c.sendNarrowLocked(entries, durationSeconds, "启动输出，按勾选更新")
 }
 
@@ -47,8 +46,8 @@ func (c *Controller) StopOutputNarrowband() error {
 	return c.stopNarrowLocked("手动关闭")
 }
 
-// A confirmed batch shares one controller-generated deadline. Check it under
-// commandMu so an old failure cannot stop a later run or duplicate a timed stop.
+// Check the deadline under commandMu so an old failure cannot stop a later run
+// or duplicate a timed stop.
 func (c *Controller) RollbackStartupNarrowband(deadline string) (bool, error) {
 	c.commandMu.Lock()
 	defer c.commandMu.Unlock()

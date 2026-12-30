@@ -92,8 +92,8 @@ func TestPlanOutputRejectsInvalidRequests(t *testing.T) {
 		change func(*OutputRequest)
 	}{
 		{name: "未提交窄带列表", change: func(r *OutputRequest) { r.NarrowChannels = nil }},
-		{name: "窄带重复", change: func(r *OutputRequest) { r.NarrowChannels = []int{2, 2} }},
-		{name: "窄带越界", change: func(r *OutputRequest) { r.NarrowChannels = []int{3} }},
+		{name: "窄带重复", change: func(r *OutputRequest) { r.NarrowChannels = []int{1, 1} }},
+		{name: "窄带越界", change: func(r *OutputRequest) { r.NarrowChannels = []int{2} }},
 		{name: "时长越界", change: func(r *OutputRequest) { r.DurationSeconds = 9 }},
 		{name: "无效类型", change: func(r *OutputRequest) { r.Kind = "invalid" }},
 		{name: "波形与模式同时提交", change: func(r *OutputRequest) { r.Waveform = 52 }},
@@ -185,12 +185,12 @@ func TestPlanOutputCopiesAndSpecialConversion(t *testing.T) {
 	t.Parallel()
 	request := OutputRequest{
 		Kind: "waveform", Waveform: 52, DurationSeconds: 60,
-		NarrowChannels: []int{2, 1}, Noise: []LegacyFrequencyInput{{Address: 1, StartMHz: 500, StopMHz: 600}},
+		NarrowChannels: []int{1}, Noise: []LegacyFrequencyInput{{Address: 1, StartMHz: 500, StopMHz: 600}},
 	}
 	plan := enginePlan(t, request)
 	plan.Noise[0].StartMHz = 400
 	plan.NarrowChannels[0] = 99
-	if request.Noise[0].StartMHz != 500 || !slices.Equal(request.NarrowChannels, []int{2, 1}) {
+	if request.Noise[0].StartMHz != 500 || !slices.Equal(request.NarrowChannels, []int{1}) {
 		t.Fatal("规划改写了调用方草稿")
 	}
 	request = OutputRequest{
@@ -203,7 +203,7 @@ func TestPlanOutputCopiesAndSpecialConversion(t *testing.T) {
 	}
 	request = OutputRequest{
 		Kind: "defense", Name: "comb", Source: 6, FrequenciesText: "500,510", BandwidthsText: "2,2",
-		DurationSeconds: 60, NarrowChannels: []int{2},
+		DurationSeconds: 60, NarrowChannels: []int{1},
 	}
 	plan = enginePlan(t, request)
 	if plan.Label != "梳状防御" || plan.Special.Mode != 0x28 || !slices.Equal(plan.Targets.Special, []int{6}) {
@@ -361,14 +361,14 @@ func TestOutputEngineNoiseWaitsForACKAndSettling(t *testing.T) {
 func TestOutputEngineCombinedNarrowStartsFirst(t *testing.T) {
 	c, device := enginePipeController(t)
 	engine := NewOutputEngine(c)
-	plan := engineNoisePlan(t, []int{2})
+	plan := engineNoisePlan(t, []int{1})
 	started := startEngineTask(t, engine, plan)
 	expectEngineFrame(
 		t,
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 01",
+		"01 01 01 01",
 	)
 	expectOutputQuiet(t, device, 30*time.Millisecond)
 	narrowACK := time.Now()
@@ -400,7 +400,7 @@ func TestOutputEngineCombinedNarrowStartsFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := c.GetState()
-	if state.Narrow[0].Enabled || !state.Narrow[1].Enabled || !state.Narrow[1].Confirmed {
+	if len(state.Narrow) != 1 || !state.Narrow[0].Enabled || !state.Narrow[0].Confirmed {
 		t.Fatalf("窄带选择不正确：%+v", state.Narrow)
 	}
 	stopped := stopEngineTask(t, engine, OutputTargets{})
@@ -409,7 +409,7 @@ func TestOutputEngineCombinedNarrowStartsFirst(t *testing.T) {
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 00",
+		"01 01 01 00",
 	)
 	writeDeviceFrame(t, device, 0xFF, 0x2C, nil)
 	expectEngineFrame(
@@ -474,14 +474,14 @@ func TestOutputEngineSpecialConfirmationAndLateACK(t *testing.T) {
 func TestOutputEngineStopWhileNarrowACKPending(t *testing.T) {
 	c, device := enginePipeController(t)
 	engine := NewOutputEngine(c)
-	plan := engineNoisePlan(t, []int{2})
+	plan := engineNoisePlan(t, []int{1})
 	started := startEngineTask(t, engine, plan)
 	expectEngineFrame(
 		t,
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 01",
+		"01 01 01 01",
 	)
 	stopped := stopEngineTask(t, engine, plan.Targets)
 	if err := engineTaskResult(t, started); !errors.Is(err, context.Canceled) {
@@ -502,14 +502,14 @@ func TestOutputEngineStopWhileNarrowACKPending(t *testing.T) {
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 00",
+		"01 01 01 00",
 	)
 	writeDeviceFrame(t, device, 0xFF, 0x2C, nil)
 	if err := engineTaskResult(t, stopped); err != nil {
 		t.Fatal(err)
 	}
 	expectOutputQuiet(t, device, 50*time.Millisecond)
-	if state := c.GetState(); state.OutputLocked || state.Narrow[1].Enabled || state.Legacy[0].Enabled {
+	if state := c.GetState(); state.OutputLocked || state.Narrow[0].Enabled || state.Legacy[0].Enabled {
 		t.Fatalf("取消后还有输出或锁定：%+v", state)
 	}
 }
@@ -561,14 +561,14 @@ func TestOutputEngineCancelDuringFrequencySettling(t *testing.T) {
 func TestOutputEngineFrequencyFailureRollsBackOnlyOwnNarrow(t *testing.T) {
 	c, device := enginePipeController(t)
 	engine := NewOutputEngine(c)
-	plan := engineNoisePlan(t, []int{2})
+	plan := engineNoisePlan(t, []int{1})
 	started := startEngineTask(t, engine, plan)
 	expectEngineFrame(
 		t,
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 01",
+		"01 01 01 01",
 	)
 	writeDeviceFrame(t, device, 0xFF, 0x2C, nil)
 	expectEngineFrame(
@@ -590,17 +590,17 @@ func TestOutputEngineFrequencyFailureRollsBackOnlyOwnNarrow(t *testing.T) {
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 00",
+		"01 01 01 00",
 	)
 	writeDeviceFrame(t, device, 0xFF, 0x2C, nil)
 	err = engineTaskResult(t, started)
 	if err == nil || !strings.Contains(err.Error(), "本次窄带已关闭") {
 		t.Fatalf("未等待本次窄带回退确认：%v", err)
 	}
-	if state := c.GetState(); state.Narrow[1].Enabled || !state.Narrow[1].Confirmed || state.Narrow[0].Confirmed {
-		t.Fatalf("回退改写了未选择通道：%+v", state.Narrow)
+	if state := c.GetState(); state.Narrow[0].Enabled || !state.Narrow[0].Confirmed {
+		t.Fatalf("回退后未确认 PA1 关闭：%+v", state.Narrow)
 	}
-	// The OFF reply from this run's rollback remains valid; do not close PA2 twice.
+	// The OFF reply from this run's rollback remains valid; do not close PA1 twice.
 	stopped := stopEngineTask(t, engine, plan.Targets)
 	expectEngineFrame(
 		t,
@@ -619,9 +619,9 @@ func TestOutputEngineFrequencyFailureRollsBackOnlyOwnNarrow(t *testing.T) {
 func TestOutputEngineRestoreAndCloseUnrecordedTargets(t *testing.T) {
 	c, device := enginePipeController(t)
 	engine := NewOutputEngine(c)
-	targets := OutputTargets{Legacy: []int{1}, Narrow: []int{2}, Special: []int{5}}
+	targets := OutputTargets{Legacy: []int{1}, Narrow: []int{1}, Special: []int{5}}
 	engine.RestoreTargets(targets)
-	if state := c.GetState(); !state.OutputLocked || state.Legacy[0].EnableConfirmed || state.Narrow[1].Confirmed {
+	if state := c.GetState(); !state.OutputLocked || state.Legacy[0].EnableConfirmed || state.Narrow[0].Confirmed {
 		t.Fatal("恢复目标没有保持为未知并锁定")
 	}
 	expectOutputQuiet(t, device, 30*time.Millisecond)
@@ -631,7 +631,7 @@ func TestOutputEngineRestoreAndCloseUnrecordedTargets(t *testing.T) {
 		device,
 		0xFF,
 		0x2C,
-		"01 01 02 00",
+		"01 01 01 00",
 	)
 	expectEngineFrame(
 		t,
@@ -662,7 +662,7 @@ func TestOutputEngineOfflineStopPreservesJournalTargets(t *testing.T) {
 	t.Parallel()
 	c := NewController()
 	engine := NewOutputEngine(c)
-	targets := OutputTargets{Legacy: []int{1}, Narrow: []int{2}, Special: []int{5, 6}}
+	targets := OutputTargets{Legacy: []int{1}, Narrow: []int{1}, Special: []int{5, 6}}
 	err := engine.Stop(context.Background(), targets)
 	if !errors.Is(err, ErrOutputUnconfirmed) {
 		t.Fatalf("离线时错误地报告关闭：%v", err)
@@ -690,8 +690,8 @@ func TestOutputEngineRejectedStopKeepsUnknownAndCanRetry(t *testing.T) {
 		},
 		{
 			name:    "窄带",
-			targets: OutputTargets{Legacy: []int{}, Narrow: []int{2}, Special: []int{}},
-			address: 0xFF, function: 0x2C, params: "01 01 02 00",
+			targets: OutputTargets{Legacy: []int{}, Narrow: []int{1}, Special: []int{}},
+			address: 0xFF, function: 0x2C, params: "01 01 01 00",
 		},
 		{
 			name:    "特殊源",
@@ -799,10 +799,10 @@ func TestOutputEngineOldOFFCannotConfirmNewAmbiguousStart(t *testing.T) {
 		{
 			name: "窄带",
 			request: OutputRequest{
-				Kind: "narrow", DurationSeconds: 60, NarrowChannels: []int{2},
+				Kind: "narrow", DurationSeconds: 60, NarrowChannels: []int{1},
 			},
-			address: 0xFF, startFunction: 0x2C, startParams: "01 01 02 01",
-			stopFunction: 0x2C, stopParams: "01 01 02 00",
+			address: 0xFF, startFunction: 0x2C, startParams: "01 01 01 01",
+			stopFunction: 0x2C, stopParams: "01 01 01 00",
 		},
 		{
 			name: "特殊源",
@@ -816,10 +816,10 @@ func TestOutputEngineOldOFFCannotConfirmNewAmbiguousStart(t *testing.T) {
 		{
 			name: "窄带默认关闭全部",
 			request: OutputRequest{
-				Kind: "narrow", DurationSeconds: 60, NarrowChannels: []int{2},
+				Kind: "narrow", DurationSeconds: 60, NarrowChannels: []int{1},
 			},
-			address: 0xFF, startFunction: 0x2C, startParams: "01 01 02 01",
-			stopFunction: 0x2C, stopParams: "01 01 02 00", emptyTargets: true,
+			address: 0xFF, startFunction: 0x2C, startParams: "01 01 01 01",
+			stopFunction: 0x2C, stopParams: "01 01 01 00", emptyTargets: true,
 		},
 	}
 	for _, test := range tests {
@@ -886,7 +886,7 @@ func TestOutputEngineOldOFFCannotConfirmNewAmbiguousStart(t *testing.T) {
 			if len(plan.Targets.Legacy) > 0 && state.Legacy[0].EnableConfirmed {
 				t.Fatal("把上次普通源的关闭确认沿用到本次开启")
 			}
-			if len(plan.Targets.Narrow) > 0 && state.Narrow[1].Confirmed {
+			if len(plan.Targets.Narrow) > 0 && state.Narrow[0].Confirmed {
 				t.Fatal("把上次窄带的关闭确认沿用到本次开启")
 			}
 			if len(plan.Targets.Special) > 0 && slices.Contains(state.RecentStops, "Signal05") {

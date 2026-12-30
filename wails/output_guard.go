@@ -12,7 +12,7 @@ const exitBlockedMessage = "请先关闭当前输出，待设备确认后再退�
 // also the only channels that may need an explicit stop after reconnecting.
 type outputTargets struct {
 	legacy  [4]bool
-	narrow  [2]bool
+	narrow  [1]bool
 	special [2]bool
 }
 

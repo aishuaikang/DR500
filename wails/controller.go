@@ -219,7 +219,7 @@ func NewController() *Controller {
 		LastResponse:      "暂无应答",
 		StatusMessage:     "就绪",
 		Legacy:            make([]LegacyState, len(defaultStartsMHz)),
-		Narrow:            []NarrowState{{Address: 1, Status: "关闭/未知", Tone: "neutral"}, {Address: 2, Status: "关闭/未知", Tone: "neutral"}},
+		Narrow:            []NarrowState{{Address: protocol.NarrowbandAddress, Status: "关闭/未知", Tone: "neutral"}},
 		PowerAmplifiers:   initialPowerAmplifiers(),
 		Logs:              []LogEntry{},
 		HideHeartbeatLogs: true,

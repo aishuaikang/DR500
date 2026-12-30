@@ -21,6 +21,7 @@ const (
 	MinNoiseBandwidthMHz         = 20
 	MaxCombPoints                = 5
 	MaxCombSpanMHz               = 40
+	NarrowbandAddress            = 1
 	combSpanStepMHz              = 5 // Each step adds 2.5 MHz on each side of the center.
 	Signal05UpconverterOffsetMHz = 5000
 )
@@ -409,23 +410,14 @@ type NarrowbandEntry struct {
 }
 
 func NarrowbandPayload(entries []NarrowbandEntry) ([]byte, error) {
-	if len(entries) < 1 || len(entries) > 2 {
-		return nil, fmt.Errorf("窄带控制数量必须为1～2")
+	if len(entries) != 1 || entries[0].Address != NarrowbandAddress {
+		return nil, fmt.Errorf("窄带仅支持 PA1")
 	}
-	data := []byte{0x01, byte(len(entries))}
-	seen := make(map[int]bool, len(entries))
-	for _, entry := range entries {
-		if entry.Address != 1 && entry.Address != 2 || seen[entry.Address] {
-			return nil, fmt.Errorf("窄带地址必须是1或2且不能重复")
-		}
-		seen[entry.Address] = true
-		enabled := byte(0)
-		if entry.Enabled {
-			enabled = 1
-		}
-		data = append(data, byte(entry.Address), enabled)
+	var enabled byte
+	if entries[0].Enabled {
+		enabled = 1
 	}
-	return data, nil
+	return []byte{0x01, 0x01, NarrowbandAddress, enabled}, nil
 }
 
 // Signal6RouteForFrequency resolves the amplifier and its startup preset together.

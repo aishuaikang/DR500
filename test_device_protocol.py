@@ -5,7 +5,7 @@ import unittest
 from signal_control_protocol import (
     LEGACY_BANDS, FrameStreamParser, ProtocolError, attenuation_payload_db, build_frame, decode_frame,
     external_multifrequency_payload, heartbeat_frame, legacy_frequency_payload,
-    parse_bandwidth_list, signal6_startup_settings, validate_comb_ranges,
+    narrowband_payload, parse_bandwidth_list, signal6_startup_settings, validate_comb_ranges,
 )
 
 
@@ -20,6 +20,13 @@ SIGNAL06_ATTENUATION_1_DB = bytes.fromhex("7E 15 06 90 00 04 00 00 03 E8 66 7F")
 
 
 class DeviceProtocolTest(unittest.TestCase):
+    def test_narrowband_only_accepts_pa1(self):
+        for enabled in (False, True):
+            self.assertEqual(narrowband_payload([(1, enabled)]), bytes((1, 1, 1, enabled)))
+        for channels in ([], [0], [2], [1, 2], [1, 1]):
+            with self.subTest(channels=channels), self.assertRaises(ProtocolError):
+                narrowband_payload([(address, True) for address in channels])
+
     def test_signal06_startup_attenuation(self):
         frames = {
             20: SIGNAL06_ATTENUATION_20_DB, 10: SIGNAL06_ATTENUATION_10_DB,

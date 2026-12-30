@@ -63,10 +63,9 @@ func PlanOutput(request OutputRequest) (OutputPlan, error) {
 	if request.NarrowChannels == nil {
 		return plan, errors.New("请明确提交窄带通道列表，未选择时使用空列表")
 	}
-	if err := validateEngineChannels(plan.NarrowChannels, 1, 2); err != nil {
-		return plan, fmt.Errorf("窄带通道无效：%w", err)
+	if err := validateNarrowChannels(plan.NarrowChannels); err != nil {
+		return plan, err
 	}
-	slices.Sort(plan.NarrowChannels)
 	plan.Targets.Narrow = append([]int{}, plan.NarrowChannels...)
 
 	switch request.Kind {
@@ -75,7 +74,7 @@ func PlanOutput(request OutputRequest) (OutputPlan, error) {
 			return plan, errors.New("仅窄带输出不能同时选择波形或防御模式")
 		}
 		if len(plan.NarrowChannels) == 0 {
-			return plan, errors.New("请至少选择一路窄带通道")
+			return plan, errors.New("请选择窄带 PA1")
 		}
 		plan.Label = "窄带"
 		return plan, nil
@@ -308,7 +307,7 @@ func validateEnginePlan(plan OutputPlan) error {
 	if err := validateOutputDuration(plan.DurationSeconds); err != nil {
 		return err
 	}
-	if err := validateEngineChannels(plan.NarrowChannels, 1, 2); err != nil {
+	if err := validateNarrowChannels(plan.NarrowChannels); err != nil {
 		return err
 	}
 	if err := validateEngineTargets(plan.Targets); err != nil {
@@ -957,7 +956,7 @@ func validateEngineTargets(targets OutputTargets) error {
 	if err := validateEngineChannels(targets.Legacy, 1, 4); err != nil {
 		return err
 	}
-	if err := validateEngineChannels(targets.Narrow, 1, 2); err != nil {
+	if err := validateNarrowChannels(targets.Narrow); err != nil {
 		return err
 	}
 	return validateEngineChannels(targets.Special, 5, 6)

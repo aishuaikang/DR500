@@ -337,17 +337,9 @@ def legacy_frequency_query_payload(address: int) -> bytes:
 
 
 def narrowband_payload(entries: Sequence[tuple[int, bool]]) -> bytes:
-    if not entries or len(entries) > 2:
-        raise ProtocolError("窄带控制数量必须为1～2")
-    data = bytearray((0x01, len(entries)))
-    seen: set[int] = set()
-    for address, enabled in entries:
-        address = int(address)
-        if address not in (1, 2) or address in seen:
-            raise ProtocolError("窄带地址必须是1或2且不能重复")
-        seen.add(address)
-        data.extend((address, 0x01 if enabled else 0x00))
-    return bytes(data)
+    if len(entries) != 1 or entries[0][0] != 1:
+        raise ProtocolError("窄带仅支持 PA1")
+    return bytes((0x01, 0x01, 0x01, 0x01 if entries[0][1] else 0x00))
 
 
 def signal6_pa_for_frequency(frequency_mhz: int) -> int:

@@ -178,16 +178,16 @@ func TestControllerAgainstDeviceSocket(t *testing.T) {
 		t.Fatalf("批量频段设置报文错误: %s", command.Hex())
 	}
 
-	if err := controller.Narrowband([]NarrowInput{{Address: 1, Enabled: true}, {Address: 2, Enabled: false}}); err != nil {
+	if err := controller.Narrowband([]NarrowInput{{Address: 1, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	command = readDeviceFrame(t, device)
-	if command.Address != 0xFF || command.Function != 0x2C || protocol.Hex(command.Params) != "01 02 01 01 02 00" {
+	if command.Address != 0xFF || command.Function != 0x2C || protocol.Hex(command.Params) != "01 01 01 01" {
 		t.Fatalf("窄带控制报文错误: %s", command.Hex())
 	}
 	writeDeviceFrame(t, device, 0xFF, 0x2C, nil)
 	waitForState(t, controller, func(state Snapshot) bool {
-		return state.Narrow[0].Status == "打开" && state.Narrow[1].Status == "关闭"
+		return len(state.Narrow) == 1 && state.Narrow[0].Address == 1 && state.Narrow[0].Status == "打开"
 	})
 	if err := controller.StartSpecial(SpecialRequest{
 		Source: 5, Mode: 0x28, FrequenciesText: "6500, 6520", BandwidthsText: "2, 1", DurationSeconds: 60,

@@ -691,7 +691,7 @@ func TestPowerStatusPhysicalAddressGuardsRejectSignalSourceNumbers(t *testing.T)
 
 func TestPowerStatusPlanDurationBounds(t *testing.T) {
 	t.Parallel()
-	requests := []OutputRequest{{Kind: "narrow", NarrowChannels: []int{2}}}
+	requests := []OutputRequest{{Kind: "narrow", NarrowChannels: []int{1}}}
 	for _, waveform := range []int{49, 50, 51, 40, 52} {
 		requests = append(requests, OutputRequest{
 			Kind: "waveform", Waveform: waveform, CenterMHz: 500, OffsetKHz: 200,

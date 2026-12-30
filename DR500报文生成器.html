@@ -340,8 +340,9 @@ const DR500 = (() => {
     const narrow = kind === 'narrow';
     const broadcast = address === 0xFF || narrow;
     check(broadcast || (address >= 1 && address <= 4), '此模板的地址为 01～04 或 FF，其他地址请用自定义报文', 'address');
-    const channels = broadcast ? [1, 2, 3, 4].filter(i => (!narrow || i <= 2) && data['use' + i]) : [address];
+    const channels = broadcast ? [1, 2, 3, 4].filter(i => data['use' + i]) : [address];
     check(channels.length, '请至少选择一个通道');
+    if (narrow) check(channels.length === 1 && channels[0] === 1, '窄带仅支持 PA1');
     const params = narrow ? [1, channels.length] : [kind === 'range' ? 1 : 2];
     for (const i of channels) {
       params.push(i);
@@ -474,7 +475,7 @@ function numberField(id, label, unit, value) {
 
 function channelFields() {
   const narrow = kind === 'narrow';
-  return [750, 1500, 2400, 5600].slice(0, narrow ? 2 : 4).map((start, index) => {
+  return [750, 1500, 2400, 5600].slice(0, narrow ? 1 : 4).map((start, index) => {
     const i = index + 1, name = narrow ? 'PA' + i : 'Signal0' + i;
     const label = `<label class="channel"><input type="checkbox" id="use${i}" ${i <= 2 ? 'checked' : ''}>${name}</label>`;
     if (kind === 'range') {
@@ -583,7 +584,7 @@ function hint(address) {
     case 'query': return '使用地址 01～04 查询单路频段，参数中的通道地址自动同步。';
     case 'range': return '单路地址为 01～04，填 FF 可选择多路。每路带宽至少 20 MHz。';
     case 'link': return '单路地址为 01～04，填 FF 可同时设置多路链路的开关。';
-    case 'narrow': return '窄带功放通常使用广播地址 FF。勾选需要控制的通道。';
+    case 'narrow': return '窄带功放通常使用广播地址 FF。PA1 覆盖 2400–2500 MHz、5150–5250 MHz、5720–5860 MHz。';
     case 'close': return '特殊信号源常用地址为 05、06，关闭参数固定为 01 00。';
     case 'level': return '手动衰减范围为 10～40 dB，最多三位小数。报文按 0.001 dB 为单位编码。';
     default: {

@@ -340,7 +340,7 @@ func TestNarrowAcknowledgementOnlyOnce(t *testing.T) {
 	if c.GetState().Narrow[0].Status == "打开" {
 		t.Error("回显或错误地址不应确认窄带状态")
 	}
-	if err := c.Narrowband([]NarrowInput{{Address: 2, Enabled: true}}); err == nil {
+	if err := c.Narrowband([]NarrowInput{{Address: 1, Enabled: false}}); err == nil {
 		t.Fatal("等待应答期间不能覆盖上次请求")
 	}
 	c.onFrame(session, protocol.Frame{Address: 0xFF, Function: 0x2C})
@@ -360,7 +360,7 @@ func TestNarrowAcknowledgementOnlyOnce(t *testing.T) {
 
 func TestConfirmedStopsInCurrentSession(t *testing.T) {
 	c, device := localController(t)
-	if err := c.SetOutputNarrowband([]int{1, 2}, 60); err != nil {
+	if err := c.SetOutputNarrowband([]int{1}, 60); err != nil {
 		t.Fatal(err)
 	}
 	readDeviceFrame(t, device)
@@ -374,7 +374,7 @@ func TestConfirmedStopsInCurrentSession(t *testing.T) {
 	}
 	confirmNarrowOutput(t, c, device)
 	stopped := c.GetState()
-	if !slices.Equal(stopped.RecentStops, []string{"PA1", "PA2"}) {
+	if !slices.Equal(stopped.RecentStops, []string{"PA1"}) {
 		t.Fatal(stopped.RecentStops)
 	}
 	stopped.RecentStops[0] = "mutated"
@@ -384,7 +384,7 @@ func TestConfirmedStopsInCurrentSession(t *testing.T) {
 	readDeviceFrame(t, device)
 	writeDeviceFrame(t, device, 3, 0x21, []byte{0, 3, 0})
 	s := waitForState(t, c, func(s Snapshot) bool { return s.Legacy[2].EnableConfirmed })
-	if !slices.Equal(s.RecentStops, []string{"PA1", "PA2", "Signal03"}) || s.Legacy[2].Status != "已关闭" {
+	if !slices.Equal(s.RecentStops, []string{"PA1", "Signal03"}) || s.Legacy[2].Status != "已关闭" {
 		t.Fatalf("缺少分批确认的关闭结果：%v, %s", s.RecentStops, s.Legacy[2].Status)
 	}
 	if err := c.StartNoiseFM([]int{3}, 10); err != nil {

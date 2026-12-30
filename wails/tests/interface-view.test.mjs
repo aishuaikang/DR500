@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { activeRun, connectionFormValues, connectionSettings, connectionSettingsError, controlSource, deviceHeaderLabel, deviceRows,
   filteredLogs, heartbeatView, interfaceOutputState, mqttCredentialsChanged, mqttPasswordHint,
@@ -30,7 +31,7 @@ test("后台任务先于设备快照时也锁定配置，并保留远程未确�
 test("运行类型和来源取后台任务，结束后来源回到当前控制会话", () => {
   assert.equal(controlSource({phase:"running",source:"mqtt",clientId:"平台01"}, null), "MQTT / 平台01");
   assert.equal(controlSource({phase:"stopped",source:"mqtt",clientId:"旧平台"}, {transport:"tcp",clientId:"主控02"}), "TCP / 主控02");
-  assert.deepEqual(plannedOutputNames({targets:{legacy:[1,2,2],special:[6],narrow:[2]}}), ["Signal01","Signal02","Signal06","PA2"]);
+  assert.deepEqual(plannedOutputNames({targets:{legacy:[1,2,2],special:[6],narrow:[1]}}), ["Signal01","Signal02","Signal06","PA1"]);
 });
 
 test("应用心跳按服务端截止时间显示，超时与缺少反馈不会伪装在线", () => {
@@ -40,11 +41,24 @@ test("应用心跳按服务端截止时间显示，超时与缺少反馈不会�
   assert.deepEqual(heartbeatView({}, now), {text:"未提供心跳时间",tone:"neutral"});
 });
 
+test("操作台和运维台仅显示窄带 PA1，三个频段一致", () => {
+  const html = readFileSync(new URL("../frontend/index.html", import.meta.url), "utf8");
+  const [, section] = html.match(/<section class="narrow-control"[^>]*>(.*?)<\/section>/s);
+  assert.equal(section.match(/class="narrow-channel"/g)?.length, 1);
+  assert.match(section, /value="1" aria-label="PA1"/);
+  const ranges = ["2400–2500 MHz", "5150–5250 MHz", "5720–5860 MHz"];
+  assert.ok(section.includes(ranges.join("<br>")));
+  const rows = deviceRows({ ...emptyDevice, narrow: [{ address: 1 }, { address: 2 }] });
+  const narrow = rows.filter((row) => row.name.startsWith("窄带"));
+  assert.deepEqual(narrow.map((row) => row.name), ["窄带 PA1"]);
+  assert.equal(narrow[0].range, ranges.join("、"));
+});
+
 test("运维状态区分设备确认、待确认与未知，离线后不沿用历史确认值", () => {
   const device = {connection:{phase:"connected"}, legacy:[
     {address:1,startMHz:860,stopMHz:915,enabled:true,enableConfirmed:true},
     {address:2,startMHz:1550,stopMHz:1650,enabled:true,enableResult:"pending"},
-  ], narrow:[{address:2,enabled:false,confirmed:false}], special:{activeOutputs:[]}};
+  ], narrow:[{address:1,enabled:false,confirmed:false}], special:{activeOutputs:[]}};
   const rows = deviceRows(device);
   assert.equal(rows[0].status, "开启已确认");
   assert.equal(rows[0].evidence, "设备控制应答");
